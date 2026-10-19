@@ -206,6 +206,9 @@ tapest-client query-metadata --prefix /200182/ --limit 1000 --page-token <nextPa
 
 ### Update metadata
 
+The file is named by its internal `file_id`, which only tokens that are not
+storage client tokens may use.
+
 ```
 tapest-client update-metadata FILE_ID [JSON] [--file FILE] [--stdin]
 ```

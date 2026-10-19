@@ -931,21 +931,23 @@ def retrieve_file_metadata(
 
 def update_file_metadata(
     config: Config,
-    identifier: str | None,
+    file_id: str,
     file_metadata_update: dict,
     storage_name: str | None = None,
     account_name: str | None = None,
-    *,
-    file_id: str | None = None,
 ) -> dict:
-    """Update metadata for a single file, named by identifier or by
-    ``file_id`` (exactly one, and only with a token that is not a storage
-    client token). Workers send the ``file_id`` of their batch payload.
+    """Update metadata for a single file, named by its ``file_id``.
+
+    The service updates the file with exactly that ``file_id`` and nothing
+    else: no identifier is accepted, and a ``file_id`` that is gone is an
+    error. Only tokens that are not storage client tokens may send one.
+    Workers send the ``file_id`` of their batch payload.
 
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
-    _key_query(identifier, file_id)  # exactly one key, or ValueError
-    url = _metadata_url(config, identifier, file_id)
+    if not file_id:
+        raise ValueError("file_id is required")
+    url = _metadata_url(config, file_id=file_id)
     headers = _build_headers(config, storage_name, account_name=account_name)
     verify_ssl = _verify_param(config)
     response = requests.patch(
@@ -954,7 +956,7 @@ def update_file_metadata(
     if response.status_code == 200:
         return response.json()
     raise TapestClientError(
-        f"Failed to update metadata for {identifier or file_id}: "
+        f"Failed to update metadata for {file_id}: "
         f"{response.status_code} {response.text}"
     )
 

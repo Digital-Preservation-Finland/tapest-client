@@ -404,7 +404,7 @@ def test_update_file_metadata_success(config_fx, requests_fx):
     """Successful update returns updated metadata."""
     updated = {**SAMPLE_METADATA, "custom": "value"}
     requests_fx.responses["patch"] = mock_response(200, json_data=updated)
-    result = update_file_metadata(config_fx(), "/pkg/file.dat", {"custom": "value"})
+    result = update_file_metadata(config_fx(), SAMPLE_FILE_ID, {"custom": "value"})
     assert result["custom"] == "value"
 
 
@@ -831,21 +831,21 @@ def test_urls_name_the_file_by_exactly_one_key():
 
 
 def test_retrieve_update_delete_accept_a_file_id(config_fx, requests_fx):
-    """The file and metadata calls take a file_id in place of an
-    identifier."""
+    """The file calls take a file_id in place of an identifier, and the
+    metadata update takes nothing else."""
     requests_fx.responses["get"] = mock_response(200, json_data=SAMPLE_METADATA)
     requests_fx.responses["patch"] = mock_response(200, json_data=SAMPLE_METADATA)
     requests_fx.responses["delete"] = mock_response(204)
     config = config_fx()
     assert retrieve_file_metadata(config, file_id=SAMPLE_FILE_ID) == SAMPLE_METADATA
     assert update_file_metadata(
-        config, None, {"checked": "2030-01-01T00:00:00Z"}, file_id=SAMPLE_FILE_ID
+        config, SAMPLE_FILE_ID, {"checked": "2030-01-01T00:00:00Z"}
     ) == SAMPLE_METADATA
     assert delete_file(config, None, file_id=SAMPLE_FILE_ID) is None
     with pytest.raises(ValueError):
         retrieve_file_metadata(config)
     with pytest.raises(ValueError):
-        update_file_metadata(config, None, {})
+        update_file_metadata(config, "", {})
 
 
 def test_attempt_extract_addresses_the_file_id_of_the_record(

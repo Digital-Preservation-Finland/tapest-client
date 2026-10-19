@@ -241,7 +241,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # update-metadata
     sub = subparsers.add_parser(
-        "update-metadata", help="Update metadata for a single file"
+        "update-metadata",
+        help="Update metadata for a single file, named by its internal "
+        "file_id (not storage client tokens)",
     )
     sub.add_argument("file_id", metavar="FILE_ID")
     sub.add_argument(
@@ -800,14 +802,14 @@ def _run_update_metadata(config: Config, args: argparse.Namespace) -> None:
             f"update-metadata {args.file_id}: {exc}"
         ) from exc
     logger.info(
-        "Updating metadata for file with identifier '%s' ...", args.file_id
+        "Updating metadata for file with file_id '%s' ...", args.file_id
     )
     result = tapest_client.update_file_metadata(
         config, args.file_id, update, storage_name=args.storage
     )
     _print_json(result)
     logger.info(
-        "Successfully updated metadata for file with identifier '%s'",
+        "Successfully updated metadata for file with file_id '%s'",
         args.file_id,
     )
 

@@ -15,15 +15,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## 0.0.13 - 2026-10-20
 
 ### Changed
+- **Breaking:** `update_file_metadata` and the `update-metadata` command name
+  the file by its internal `file_id` only. The API no longer updates metadata
+  by identifier, and storage client tokens can't send a `file_id`, so they can
+  no longer update metadata.
 - **Breaking:** `ingest_file` and `recache_file` use the TUS protocol only. The
   HTTP PUT method is removed. A file that fits in one request goes as a single
   TUS creation-with-upload POST. A larger file goes in chunks. The parameter
   `use_tus` of `recache_file` is removed.
 
 ### Added
-- The file and metadata calls (`retrieve_file_metadata`, `update_file_metadata`,
-  `delete_file`, `extract_file`, `recache_file`) take a `file_id` keyword
-  instead of an identifier (exactly one). The internal name of a stored file
+- The file calls (`retrieve_file_metadata`, `delete_file`, `extract_file`,
+  `recache_file`) take a `file_id` keyword instead of an identifier (exactly
+  one). The internal name of a stored file
   is only accepted from tokens that are not storage client tokens. A record
   that carries a `file_id` is extracted by it. `recache_file` reads the
   record once and uploads with `X-TAPEST-File-Id`, which the API now requires
