@@ -21,6 +21,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `use_tus` of `recache_file` is removed.
 
 ### Added
+- The file and metadata calls (`retrieve_file_metadata`, `update_file_metadata`,
+  `delete_file`, `extract_file`, `recache_file`) take a `file_id` keyword
+  instead of an identifier (exactly one). The internal name of a stored file
+  is only accepted from tokens that are not storage client tokens. A record
+  that carries a `file_id` is extracted by it. `recache_file` reads the
+  record once and uploads with `X-TAPEST-File-Id`, which the API now requires
+  for a recache.
 - The configuration field `tus_creation_with_upload_max_size` gives the
   largest file that goes as one creation-with-upload POST. A larger file goes
   in chunks. The default is 1 GiB. The environment value

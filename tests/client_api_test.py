@@ -7,6 +7,7 @@ responses. All HTTP calls are mocked via the ``requests_fx`` fixture.
 
 
 import re
+import types
 from base64 import b64encode
 
 import pytest
@@ -16,6 +17,8 @@ from tusclient.exceptions import TusCommunicationError
 from tapest_client import client
 from tapest_client.client import (
     _tus_storage_path,
+    _file_url,
+    _metadata_url,
     TAPE_READ_BYTES_PER_SECOND,
     FileAlreadyExistsError,
     TapestClientError,
@@ -36,8 +39,11 @@ from tapest_client.client import (
 
 from tests.conftest import mock_response
 
+SAMPLE_FILE_ID = "/pkg/file.dat-9f2c4e1a-6b0d-4c55-8a7e-0d1f3b2c4a5e"
 SAMPLE_METADATA = {
     "identifier": "/pkg/file.dat",
+    # Only the record of a token that is not a storage client has it.
+    "file_id": SAMPLE_FILE_ID,
     "size": 11,
     "checksum": (
         "sha256:b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
@@ -141,6 +147,8 @@ def test_recache_success(tmp_path, config_fx, requests_fx):
     # The recache flag rides in Upload-Metadata, not in a header.
     meta_header = requests_fx.calls["post"]["headers"]["Upload-Metadata"]
     assert f"X-TAPEST-Recache {b64encode(b'true').decode()}" in meta_header
+    file_id_pair = f"X-TAPEST-File-Id {b64encode(SAMPLE_FILE_ID.encode()).decode()}"
+    assert file_id_pair in meta_header
 
 
 def test_recache_size_mismatch(tmp_path, config_fx, requests_fx):
@@ -794,3 +802,98 @@ def test_creation_with_upload_broken_connection_falls_back_to_chunked(
 
     assert used.get("tus") is True
     assert result == SAMPLE_METADATA
+
+
+# === file_id ===
+
+
+def test_urls_name_the_file_by_exactly_one_key():
+    """The file and metadata URLs carry identifier or file_id, never both,
+    never neither; a file_id is sent as given, an identifier normalized."""
+    host = "https://h"
+    config = types.SimpleNamespace(host=host)
+    assert _file_url(config, "a/b.dat") == f"{host}/file?identifier=%2Fa%2Fb.dat"
+    file_id = "/a/b.dat-1234"
+    assert _file_url(config, file_id=file_id) == (
+        f"{host}/file?file_id=%2Fa%2Fb.dat-1234"
+    )
+    assert _metadata_url(config, file_id=file_id) == (
+        f"{host}/metadata?file_id=%2Fa%2Fb.dat-1234"
+    )
+    assert _metadata_url(config) == f"{host}/metadata"
+    with pytest.raises(ValueError):
+        _file_url(config)
+    for args in ((None, None), ("/a", "/a-1")):
+        with pytest.raises(ValueError):
+            _file_url(config, *args)
+    with pytest.raises(ValueError):
+        _metadata_url(config, "/a", "/a-1")
+
+
+def test_retrieve_update_delete_accept_a_file_id(config_fx, requests_fx):
+    """The file and metadata calls take a file_id in place of an
+    identifier."""
+    requests_fx.responses["get"] = mock_response(200, json_data=SAMPLE_METADATA)
+    requests_fx.responses["patch"] = mock_response(200, json_data=SAMPLE_METADATA)
+    requests_fx.responses["delete"] = mock_response(204)
+    config = config_fx()
+    assert retrieve_file_metadata(config, file_id=SAMPLE_FILE_ID) == SAMPLE_METADATA
+    assert update_file_metadata(
+        config, None, {"checked": "2030-01-01T00:00:00Z"}, file_id=SAMPLE_FILE_ID
+    ) == SAMPLE_METADATA
+    assert delete_file(config, None, file_id=SAMPLE_FILE_ID) is None
+    with pytest.raises(ValueError):
+        retrieve_file_metadata(config)
+    with pytest.raises(ValueError):
+        update_file_metadata(config, None, {})
+
+
+def test_attempt_extract_addresses_the_file_id_of_the_record(
+    tmp_path, config_fx, requests_fx
+):
+    """A record with a file_id is extracted by it, so a newer file that took
+    over the identifier is never hit."""
+    requests_fx.responses["get"] = _download_response()
+    urls = []
+    original = client.requests.get
+
+    def spy(url, **kwargs):
+        urls.append(url)
+        return original(url, **kwargs)
+
+    client.requests.get = spy
+    try:
+        attempt_extract(config_fx(), SAMPLE_METADATA, str(tmp_path / "o.dat"))
+        plain = {k: v for k, v in SAMPLE_METADATA.items() if k != "file_id"}
+        attempt_extract(config_fx(), plain, str(tmp_path / "p.dat"))
+    finally:
+        client.requests.get = original
+    assert "file_id=" in urls[0] and "identifier=" not in urls[0]
+    assert "identifier=" in urls[1] and "file_id=" not in urls[1]
+
+
+def test_recache_by_file_id_reads_the_record_by_it(
+    tmp_path, config_fx, requests_fx
+):
+    """A recache named by file_id fetches the record by file_id."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    requests_fx.responses["get"] = mock_response(200, json_data=SAMPLE_METADATA)
+    requests_fx.responses["post"] = mock_response(
+        201, headers={"Upload-Offset": "11"}
+    )
+    assert recache_file(
+        config_fx(), None, str(path), file_id=SAMPLE_FILE_ID
+    ) == SAMPLE_METADATA
+
+
+def test_recache_needs_a_file_id_in_the_record(tmp_path, config_fx, requests_fx):
+    """A storage client token gets no file_id in its records: a recache
+    can't proceed, and nothing is uploaded."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    plain = {k: v for k, v in SAMPLE_METADATA.items() if k != "file_id"}
+    requests_fx.responses["get"] = mock_response(200, json_data=plain)
+    with pytest.raises(TapestClientError, match="file_id"):
+        recache_file(config_fx(), "/pkg/file.dat", str(path))
+    assert "post" not in requests_fx.calls

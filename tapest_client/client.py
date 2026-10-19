@@ -122,10 +122,29 @@ def _build_headers(
     return headers
 
 
-def _file_url(config: Config, identifier: str) -> str:
-    """Build /file endpoint URL."""
+def _key_query(identifier: str | None, file_id: str | None) -> str:
+    """Build the query string that names one file: ``identifier`` or the
+    internal ``file_id``, exactly one.
+
+    The two are distinct attributes: an identifier is normalized, a
+    ``file_id`` is sent as given (it is opaque, and only accepted from
+    tokens that are not storage client tokens).
+    """
+    if bool(identifier) == bool(file_id):
+        raise ValueError("Specify exactly one of identifier and file_id")
+    if file_id:
+        return f"file_id={urllib.parse.quote(file_id, safe='')}"
     encoded = urllib.parse.quote(normalize_identifier(identifier), safe="")
-    return f"{config.host}/file?identifier={encoded}"
+    return f"identifier={encoded}"
+
+
+def _file_url(
+    config: Config,
+    identifier: str | None = None,
+    file_id: str | None = None,
+) -> str:
+    """Build /file endpoint URL."""
+    return f"{config.host}/file?{_key_query(identifier, file_id)}"
 
 
 def _normalize_query(query: dict | None) -> dict | None:
@@ -145,13 +164,14 @@ def _normalize_query(query: dict | None) -> dict | None:
     return normalized
 
 
-def _metadata_url(config: Config, identifier: str | None = None) -> str:
-    """Build /metadata endpoint URL."""
-    if identifier:
-        encoded = urllib.parse.quote(
-            normalize_identifier(identifier), safe=""
-        )
-        return f"{config.host}/metadata?identifier={encoded}"
+def _metadata_url(
+    config: Config,
+    identifier: str | None = None,
+    file_id: str | None = None,
+) -> str:
+    """Build /metadata endpoint URL. Without a key it is the query URL."""
+    if identifier or file_id:
+        return f"{config.host}/metadata?{_key_query(identifier, file_id)}"
     return f"{config.host}/metadata"
 
 
@@ -343,6 +363,7 @@ def _tus_upload(
     metadata: dict,
     account_name: str | None,
     chunk_size: str | None,
+    file_id: str | None = None,
 ) -> dict:
     """Upload ``path`` to the TUS endpoint and return the file's metadata.
 
@@ -357,6 +378,8 @@ def _tus_upload(
     :param account_name: Per-call override for ``X-TAPEST-Account``.
     :param chunk_size: TUS chunk size. Falls back to ``config.tus_chunk_size``
         if unset.
+    :param file_id: When set, the closing metadata fetch is by file_id
+        instead of identifier (a recache).
     """
     chunk_size_in_bytes = parse_chunk_size(
         chunk_size=chunk_size or config.tus_chunk_size
@@ -388,10 +411,22 @@ def _tus_upload(
             storage_path.unlink(missing_ok=True)
         _raise_for_upload_error(error=error, identifier=identifier)
     storage_path.unlink(missing_ok=True)
+    return _closing_metadata(config, identifier, file_id, account_name)
+
+
+def _closing_metadata(
+    config: Config,
+    identifier: str,
+    file_id: str | None,
+    account_name: str | None,
+) -> dict:
+    """Fetch the record of a finished upload, by file_id when one is known."""
+    if file_id:
+        return retrieve_file_metadata(
+            config, file_id=file_id, account_name=account_name
+        )
     return retrieve_file_metadata(
-        config=config,
-        identifier=identifier,
-        account_name=account_name,
+        config, identifier, account_name=account_name
     )
 
 
@@ -459,6 +494,7 @@ def _tus_create_with_upload(
     size: int,
     metadata: dict,
     account_name: str | None,
+    file_id: str | None = None,
 ) -> dict | None:
     """Ingest ``path`` with a single TUS creation-with-upload POST.
 
@@ -510,9 +546,7 @@ def _tus_create_with_upload(
                 f"{offset} of {size} bytes"
             )
         # The creation-with-upload response has no body; fetch the record.
-        return retrieve_file_metadata(
-            config=config, identifier=identifier, account_name=account_name
-        )
+        return _closing_metadata(config, identifier, file_id, account_name)
     # A 409 with the identical-duplicate marker is an idempotent success.
     if response.status_code == 409:
         try:
@@ -583,15 +617,22 @@ def ingest_file(
 
 def recache_file(
     config: Config,
-    identifier: str,
+    identifier: str | None,
     local_file_pathname: str,
     account_name: str | None = None,
     chunk_size: str | None = None,
+    *,
+    file_id: str | None = None,
 ) -> dict:
     """Re-upload a cached file over TUS, verifying it matches.
 
     A file that fits in one request body is sent as a single TUS
     creation-with-upload POST; larger files use chunked TUS.
+
+    The service restores a file by its ``file_id``, which only tokens that
+    are not storage client tokens may use. Name the file by ``identifier``
+    or by ``file_id`` (exactly one): the record is read once, and the upload
+    and every later call address its ``file_id``.
 
     See :func:`ingest_file` for the semantics of ``account_name``.
 
@@ -600,8 +641,15 @@ def recache_file(
     """
     path = Path(local_file_pathname)
     file_metadata = retrieve_file_metadata(
-        config, identifier, account_name=account_name
+        config, identifier, account_name=account_name, file_id=file_id
     )
+    file_id = file_metadata.get("file_id")
+    if not file_id:
+        raise TapestClientError(
+            "The service returned no file_id; a recache needs a token that "
+            "is not a storage client token"
+        )
+    identifier = file_metadata["identifier"]
 
     stat = path.stat()
     if stat.st_size != file_metadata["size"]:
@@ -623,6 +671,7 @@ def recache_file(
         "X-TAPEST-Created": file_metadata["created"],
         "X-TAPEST-Modified": file_metadata["modified"],
         "X-TAPEST-Recache": "true",
+        "X-TAPEST-File-Id": file_id,
     }
 
     if stat.st_size <= _creation_with_upload_max(config):
@@ -633,6 +682,7 @@ def recache_file(
             size=file_metadata["size"],
             metadata=metadata,
             account_name=account_name,
+            file_id=file_id,
         )
         if result is not None:
             return result
@@ -644,21 +694,29 @@ def recache_file(
         metadata=metadata,
         account_name=account_name,
         chunk_size=chunk_size,
+        file_id=file_id,
     )
 
 
 def extract_file(
     config: Config,
-    identifier: str,
+    identifier: str | None,
     local_file_pathname: str,
     account_name: str | None = None,
+    *,
+    file_id: str | None = None,
 ) -> dict:
-    """Extract a file by identifier to a local path.
+    """Extract a file by identifier, or by ``file_id`` (exactly one, and only
+    with a token that is not a storage client token), to a local path.
+
+    The record is read once; with a ``file_id`` in it (internal tokens get
+    one) the extract addresses that file, never a newer file that took over
+    the identifier.
 
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
     file_metadata = retrieve_file_metadata(
-        config, identifier, account_name=account_name
+        config, identifier, account_name=account_name, file_id=file_id
     )
     return extract_file_with_metadata(
         config,
@@ -687,7 +745,11 @@ def attempt_extract(
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
     identifier = file_metadata["identifier"]
-    url = _file_url(config, identifier)
+    # A record that carries a file_id (internal tokens) is addressed by it.
+    if file_metadata.get("file_id"):
+        url = _file_url(config, file_id=file_metadata["file_id"])
+    else:
+        url = _file_url(config, identifier)
     headers = _build_headers(config, account_name=account_name)
     verify_ssl = _verify_param(config)
     partfile_suffix = config.partfile_suffix
@@ -813,39 +875,47 @@ def extract_file_with_metadata(
 
 def delete_file(
     config: Config,
-    identifier: str,
+    identifier: str | None,
     account_name: str | None = None,
+    *,
+    file_id: str | None = None,
 ) -> None:
-    """Delete a file by identifier.
+    """Delete a file by identifier, or by ``file_id`` (exactly one, and only
+    with a token that is not a storage client token).
 
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
-    url = _file_url(config, identifier)
+    url = _file_url(config, identifier, file_id)
     headers = _build_headers(config, account_name=account_name)
     verify_ssl = _verify_param(config)
     response = requests.delete(url, headers=headers, verify=verify_ssl)
     if response.status_code == 204:
         return None
     raise TapestClientError(
-        f"Failed to delete file {identifier}: "
+        f"Failed to delete file {identifier or file_id}: "
         f"{response.status_code} {response.text}"
     )
 
 
 def retrieve_file_metadata(
     config: Config,
-    identifier: str,
+    identifier: str | None = None,
     account_name: str | None = None,
     missing_ok: bool = False,
+    *,
+    file_id: str | None = None,
 ) -> dict | None:
-    """Retrieve metadata for a single file.
+    """Retrieve metadata for a single file, named by identifier or by
+    ``file_id`` (exactly one, and only with a token that is not a storage
+    client token). The record of an internal token carries the ``file_id``.
 
     With ``missing_ok`` a file that does not exist gives None instead of
     an error, for a caller that asks whether the identifier is free.
 
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
-    url = _metadata_url(config, identifier)
+    _key_query(identifier, file_id)  # exactly one key, or ValueError
+    url = _metadata_url(config, identifier, file_id)
     headers = _build_headers(config, account_name=account_name)
     verify_ssl = _verify_param(config)
     response = requests.get(url, headers=headers, verify=verify_ssl)
@@ -854,23 +924,28 @@ def retrieve_file_metadata(
     if missing_ok and response.status_code == 404:
         return None
     raise TapestClientError(
-        f"Failed to retrieve metadata for {identifier}: "
+        f"Failed to retrieve metadata for {identifier or file_id}: "
         f"{response.status_code} {response.text}"
     )
 
 
 def update_file_metadata(
     config: Config,
-    identifier: str,
+    identifier: str | None,
     file_metadata_update: dict,
     storage_name: str | None = None,
     account_name: str | None = None,
+    *,
+    file_id: str | None = None,
 ) -> dict:
-    """Update metadata for a single file.
+    """Update metadata for a single file, named by identifier or by
+    ``file_id`` (exactly one, and only with a token that is not a storage
+    client token). Workers send the ``file_id`` of their batch payload.
 
     See :func:`ingest_file` for the semantics of ``account_name``.
     """
-    url = _metadata_url(config, identifier)
+    _key_query(identifier, file_id)  # exactly one key, or ValueError
+    url = _metadata_url(config, identifier, file_id)
     headers = _build_headers(config, storage_name, account_name=account_name)
     verify_ssl = _verify_param(config)
     response = requests.patch(
@@ -879,7 +954,7 @@ def update_file_metadata(
     if response.status_code == 200:
         return response.json()
     raise TapestClientError(
-        f"Failed to update metadata for {identifier}: "
+        f"Failed to update metadata for {identifier or file_id}: "
         f"{response.status_code} {response.text}"
     )
 
