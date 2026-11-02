@@ -6,9 +6,11 @@ responses. All HTTP calls are mocked via the ``requests_fx`` fixture.
 """
 
 
+import json
 import re
 import types
-from base64 import b64encode
+from base64 import b64decode, b64encode
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -111,6 +113,110 @@ def test_ingest_identical_duplicate_returns_metadata(
     requests_fx.responses["post"] = mock_response(409, json_data=body)
     result = ingest_file(config_fx(), "/pkg/file.dat", str(path))
     assert result == SAMPLE_METADATA
+
+
+def test_ingest_identical_duplicate_merges_new_client_metadata(
+    tmp_path, config_fx, requests_fx, monkeypatch
+):
+    """An identical file stored already gets the new client metadata merged
+    into the stored object, sent whole with one PATCH."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    stored = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 2}}
+    merged = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 3, "c": 4}}
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate", "metadata": stored}
+    )
+    requests_fx.responses["patch"] = mock_response(200, json_data=merged)
+    urls = []
+    real_patch = client.requests.patch
+    monkeypatch.setattr(
+        client.requests, "patch",
+        lambda url, **kw: urls.append(url) or real_patch(url, **kw),
+    )
+    result = ingest_file(
+        config_fx(), "/pkg/file.dat", str(path),
+        client_metadata={"b": 3, "c": 4},
+    )
+    assert result == merged
+    assert requests_fx.calls["patch"]["json"] == {
+        "client_metadata": {"a": 1, "b": 3, "c": 4}
+    }
+    assert urls[0].endswith(f"file_id={quote(SAMPLE_FILE_ID, safe='')}")
+
+
+def test_ingest_merge_without_file_id_says_the_file_is_stored(
+    tmp_path, config_fx, requests_fx
+):
+    """A storage client token gets no file_id, so it cannot merge."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    stored = {k: v for k, v in SAMPLE_METADATA.items() if k != "file_id"}
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate", "metadata": stored}
+    )
+    with pytest.raises(TapestClientError, match="has no file_id"):
+        ingest_file(
+            config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
+        )
+    assert "patch" not in requests_fx.calls
+
+
+def test_ingest_merge_sends_a_change_of_type(
+    tmp_path, config_fx, requests_fx
+):
+    """A value that changes only its JSON type (1 to true) is sent."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    stored = {**SAMPLE_METADATA, "client_metadata": {"f": 1}}
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate", "metadata": stored}
+    )
+    requests_fx.responses["patch"] = mock_response(200, json_data=stored)
+    ingest_file(
+        config_fx(), "/pkg/file.dat", str(path), client_metadata={"f": True}
+    )
+    assert requests_fx.calls["patch"]["json"] == {
+        "client_metadata": {"f": True}
+    }
+
+
+def test_ingest_merge_refused_says_the_file_is_stored(
+    tmp_path, config_fx, requests_fx
+):
+    """A refused merge names the stored file, so the user knows only the
+    metadata update failed."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    requests_fx.responses["post"] = mock_response(
+        409,
+        json_data={
+            "error": "identical_duplicate",
+            "metadata": SAMPLE_METADATA,
+        },
+    )
+    requests_fx.responses["patch"] = mock_response(422, text="too big")
+    with pytest.raises(TapestClientError, match="is stored, but its"):
+        ingest_file(
+            config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
+        )
+
+
+def test_ingest_sends_no_patch_when_client_metadata_is_stored(
+    tmp_path, config_fx, requests_fx
+):
+    """No PATCH goes out when the record has the client metadata already."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    stored = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 2}}
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate", "metadata": stored}
+    )
+    result = ingest_file(
+        config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
+    )
+    assert result == stored
+    assert "patch" not in requests_fx.calls
 
 
 def test_ingest_conflict_without_marker_raises_the_server_error(
@@ -727,6 +833,67 @@ def test_ingest_creation_with_upload_413_falls_back_to_chunked(
     result = client.ingest_file(config_fx(), "/small.dat", str(path))
     assert used.get("tus") is True
     assert result == SAMPLE_METADATA
+
+
+def _sent_client_metadata(upload_metadata: str):
+    """Decode X-TAPEST-Client-Metadata from an Upload-Metadata header."""
+    for pair in upload_metadata.split(","):
+        key, _, value = pair.strip().partition(" ")
+        if key == "X-TAPEST-Client-Metadata":
+            return json.loads(b64decode(value))
+    return None
+
+
+def test_ingest_sends_client_metadata_in_the_creation_with_upload(
+    tmp_path, config_fx, requests_fx
+):
+    """The single creation-with-upload POST carries the client metadata."""
+    path = tmp_path / "small.dat"
+    path.write_bytes(b"x" * 5)
+    requests_fx.responses["post"] = mock_response(
+        201, headers={"Upload-Offset": "5"}
+    )
+    requests_fx.responses["get"] = mock_response(
+        200, json_data={**SAMPLE_METADATA, "client_metadata": {"sha1": "é"}}
+    )
+    client.ingest_file(
+        config_fx(), "/small.dat", str(path), client_metadata={"sha1": "é"}
+    )
+    header = requests_fx.calls["post"]["headers"]["Upload-Metadata"]
+    assert _sent_client_metadata(header) == {"sha1": "é"}
+    # Sent as raw UTF-8, not as a \u00e9 escape.
+    assert "é".encode() in b64decode(header.split("Client-Metadata ")[1])
+    # A new file got the metadata with the upload: no PATCH.
+    assert "patch" not in requests_fx.calls
+    client.ingest_file(config_fx(), "/small.dat", str(path))
+    header = requests_fx.calls["post"]["headers"]["Upload-Metadata"]
+    assert _sent_client_metadata(header) is None
+
+
+def test_ingest_sends_client_metadata_in_the_chunked_creation(
+    tmp_path, config_fx, monkeypatch, mock_tus_endpoints
+):
+    """The creation POST of a chunked TUS upload carries the client
+    metadata."""
+    path = tmp_path / "big.dat"
+    path.write_bytes(b"x" * 100)
+    monkeypatch.setattr(client, "_creation_with_upload_max", lambda config: 0)
+    config = config_fx()
+    mock_tus_endpoints.get(
+        f"{config.host}/metadata",
+        json={**SAMPLE_METADATA, "client_metadata": {"sha1": "abc"}},
+    )
+    client.ingest_file(
+        config, "/big.dat", str(path), client_metadata={"sha1": "abc"}
+    )
+    posts = [
+        r for r in mock_tus_endpoints.request_history
+        if r.method == "POST" and r.url.endswith("/tus")
+    ]
+    assert len(posts) == 1
+    assert _sent_client_metadata(posts[0].headers["Upload-Metadata"]) == {
+        "sha1": "abc"
+    }
 
 
 @pytest.mark.usefixtures("mock_tus_endpoints")

@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## Unreleased
 
+### Added
+- `ingest_file` takes `client_metadata`, a JSON object that the service stores
+  with the file. `ingest --client-metadata JSON` gives the same object to each
+  file of the run. For a file that is stored already, the client merges the
+  object into the stored `client_metadata`. `merge_client_metadata` does this
+  merge for a record. It needs the `file_id` of the record, so a storage
+  client token cannot merge. The API must support `client_metadata` as a
+  JSON object.
+
 ## 0.0.14 - 2026-11-03
 
 ### Changed

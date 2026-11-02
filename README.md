@@ -100,6 +100,7 @@ Uploads use the TUS protocol: one POST up to
 
 ```
 tapest-client ingest PATH [PATH ...] [--identifier ID] [--prefix PFX] [--skip]
+                     [--client-metadata JSON]
 ```
 
 `ingest` accepts any mix of file paths and directory paths. Each file's
@@ -111,12 +112,28 @@ identifier.
 `--identifier` gives the identifier of one file, thus the identifier and
 the local path can be different. It accepts exactly one PATH.
 
+`--client-metadata` gives a JSON object. The service stores this object with
+each new file of the run, in the field `client_metadata`. Use it, for example,
+to store more checksums. Its JSON must be at most 4096 bytes as UTF-8, without
+`NaN` or `Infinity`. The service refuses an object that MongoDB cannot store
+as given, for example one with a `$ref` key.
+
+If the file is stored already (a file that `--skip` skips, an identical file,
+or an upload that continues an interrupted upload), the client merges the
+object into the stored `client_metadata`: its keys replace the stored keys,
+and the other stored keys stay. The merged object must also fit in 4096
+bytes. A stored value that is not an object (from an older release) is
+replaced. The client sends an update only when the result differs from the
+stored object. The update names the file by its `file_id`, so a storage
+client token cannot merge: the client gives an error.
+
 Examples:
 
 ```
 tapest-client ingest 2024/q1/*.dat 2024/q2/*.dat
 tapest-client ingest --prefix acme some_dir extra-file.dat --skip
 tapest-client ingest --identifier /path/to/identifier /local/file.dat
+tapest-client ingest --client-metadata '{"sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709"}' file.dat
 ```
 
 ### Extract (download)
@@ -214,6 +231,14 @@ JSON can be provided as:
 - From file: `tapest-client update-metadata /id --file update.json`
 - From stdin: `cat update.json | tapest-client update-metadata /id --stdin`
 - From stdin (POSIX): `cat update.json | tapest-client update-metadata /id -`
+
+An update of `client_metadata` replaces the stored object. The value `""`
+clears the field:
+
+```
+tapest-client update-metadata /id '{"client_metadata": {"sha1": "da39..."}}'
+tapest-client update-metadata /id '{"client_metadata": ""}'
+```
 
 ### Output
 

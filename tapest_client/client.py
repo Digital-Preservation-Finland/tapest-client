@@ -436,7 +436,10 @@ def _closing_metadata(
 
 
 def _ingest_metadata(
-    identifier: str, path: str, checksum: str | None = None
+    identifier: str,
+    path: str,
+    checksum: str | None = None,
+    client_metadata: dict | None = None,
 ) -> tuple[int, dict]:
     """Return the size of a local file and its ingest Upload-Metadata.
 
@@ -452,12 +455,18 @@ def _ingest_metadata(
     modified = datetime.fromtimestamp(stat.st_mtime, timezone.utc).strftime(
         TIMESTAMP_FORMAT
     )
-    return stat.st_size, {
+    metadata = {
         "filename": normalize_identifier(identifier=identifier),
         "X-TAPEST-Checksum": checksum,
         "X-TAPEST-Created": created,
         "X-TAPEST-Modified": modified,
     }
+    if client_metadata is not None:
+        # Raw UTF-8, not \uXXXX escapes: half the header size for non-ASCII.
+        metadata["X-TAPEST-Client-Metadata"] = json.dumps(
+            client_metadata, ensure_ascii=False
+        )
+    return stat.st_size, metadata
 
 
 def _tus_upload_file(
@@ -467,6 +476,7 @@ def _tus_upload_file(
     checksum: str | None = None,
     account_name: str | None = None,
     chunk_size: str | None = None,
+    client_metadata: dict | None = None,
 ):
     """Ingest a local file via TUS endpoint.
 
@@ -479,8 +489,11 @@ def _tus_upload_file(
         Falls back to ``config.storage_account_name`` if unset.
     :param chunk_size: Size of chunks to send as part of TUS upload.
         Falls back to ``config.tus_chunk_size`` if unset.
+    :param client_metadata: See :func:`ingest_file`.
     """
-    size, metadata = _ingest_metadata(identifier, path, checksum)
+    size, metadata = _ingest_metadata(
+        identifier, path, checksum, client_metadata
+    )
     return _tus_upload(
         config=config,
         identifier=identifier,
@@ -575,6 +588,7 @@ def ingest_file(
     local_file_pathname: str,
     checksum: str | None = None,
     account_name: str | None = None,
+    client_metadata: dict | None = None,
 ) -> dict:
     """Ingest a local file and return its metadata.
 
@@ -595,11 +609,14 @@ def ingest_file(
         can be given during this function's call.
     :param account_name: Per-call override for ``X-TAPEST-Account``.
         Falls back to ``config.storage_account_name`` if unset.
+    :param client_metadata: JSON object to store with the file, for
+        example extra checksums.
     """
     size, metadata = _ingest_metadata(
-        identifier, local_file_pathname, checksum
+        identifier, local_file_pathname, checksum, client_metadata
     )
 
+    result = None
     if size <= _creation_with_upload_max(config):
         result = _tus_create_with_upload(
             config=config,
@@ -609,15 +626,69 @@ def ingest_file(
             metadata=metadata,
             account_name=account_name,
         )
-        if result is not None:
-            return result
-    return _tus_upload_file(
-        config=config,
-        identifier=identifier,
-        path=local_file_pathname,
-        checksum=metadata["X-TAPEST-Checksum"],
-        account_name=account_name,
+    if result is None:
+        result = _tus_upload_file(
+            config=config,
+            identifier=identifier,
+            path=local_file_pathname,
+            checksum=metadata["X-TAPEST-Checksum"],
+            account_name=account_name,
+            client_metadata=client_metadata,
+        )
+    # The upload metadata does not reach a record that was there already: an
+    # identical duplicate, a resumed upload or a pending reservation.
+    return merge_client_metadata(
+        config, identifier, result, client_metadata, account_name=account_name
     )
+
+
+def merge_client_metadata(
+    config: Config,
+    identifier: str,
+    record: dict,
+    client_metadata: dict | None,
+    account_name: str | None = None,
+) -> dict:
+    """Merge ``client_metadata`` into a stored file ``record``.
+
+    The keys of ``client_metadata`` override the stored ones, and the other
+    stored keys stay. The service replaces the whole object, so the merged
+    object is sent, and nothing is sent when it equals the stored one.
+    Returns the updated record, or ``record`` when nothing changed.
+    See :func:`ingest_file` for the semantics of ``account_name``.
+
+    :raises TapestClientError: If the service refuses the merged object.
+    """
+    stored = record.get("client_metadata")
+    if not isinstance(stored, dict):
+        stored = {}
+    merged = {**stored, **(client_metadata or {})}
+    # Compare as JSON: in Python 1 == True == 1.0.
+    if json.dumps(merged, sort_keys=True) == json.dumps(
+        stored, sort_keys=True
+    ):
+        return record
+    # Only a token that is not a storage client token gets the file_id.
+    file_id = record.get("file_id")
+    if not file_id:
+        raise TapestClientError(
+            f"File {identifier} is stored, but its client_metadata was not "
+            "updated: the record has no file_id"
+        )
+    # ponytail: read-merge-write, so a concurrent writer of the same file
+    # can lose its change; fine with one writer per account.
+    try:
+        return update_file_metadata(
+            config,
+            file_id,
+            {"client_metadata": merged},
+            account_name=account_name,
+        )
+    except TapestClientError as error:
+        raise TapestClientError(
+            f"File {identifier} is stored, but its client_metadata was not "
+            f"updated: {error}"
+        ) from error
 
 
 def recache_file(

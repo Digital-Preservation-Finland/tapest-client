@@ -72,6 +72,7 @@ def _ingest_args(**overrides):
         prefix=None,
         identifier=None,
         checksum=None,
+        client_metadata=None,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -243,6 +244,7 @@ def test_ingest_with_identifier_calls_library(
         checksum=None,
         skip=False,
         force=False,
+        client_metadata=None,
     )
     _run_ingest(config_fx(), args)
     assert _ingested(cli_fx) == [("/id", str(path))]
@@ -273,6 +275,7 @@ def test_ingest_with_checksum(
         checksum=checksum,
         skip=False,
         force=False,
+        client_metadata=None,
     )
     if error:
         with pytest.raises(TapestClientError, match="Invalid sha256"):
@@ -297,6 +300,7 @@ def test_ingest_identifier_normalizes_leading_slash(
         prefix=None,
         skip=False,
         force=False,
+        client_metadata=None,
     )
     _run_ingest(config_fx(), args)
     assert _ingested(cli_fx) == [("/id", str(path))]
@@ -307,7 +311,7 @@ def test_ingest_identifier_needs_exactly_one_path(config_fx, cli_fx):
     cli_fx("ingest_file")
     args = SimpleNamespace(
         paths=["/a", "/b"], identifier="/id", prefix=None,
-        skip=False, force=False,
+        skip=False, force=False, client_metadata=None,
     )
     with pytest.raises(TapestClientError):
         _run_ingest(config_fx(), args)
@@ -1027,6 +1031,32 @@ def test_ingest_skip_sends_nothing_for_a_stored_file(
     assert capsys.readouterr().out == ""
 
 
+def test_ingest_skip_merges_client_metadata_into_a_stored_file(
+    tmp_path, config_fx, cli_fx
+):
+    """--skip sends no file, but merges --client-metadata into the stored
+    record."""
+    path = tmp_path / "a.dat"
+    path.write_bytes(b"hello world")
+    stored = {"identifier": "/a.dat", "checksum": generate_checksum(path)}
+    cli_fx("retrieve_file_metadata", return_value=stored)
+    cli_fx("ingest_file")
+    cli_fx("merge_client_metadata")
+    _run_ingest(
+        config_fx(),
+        _ingest_args(
+            paths=[str(path)],
+            identifier="/a.dat",
+            skip=True,
+            client_metadata={"sha1": "x"},
+        ),
+    )
+    assert cli_fx.calls["ingest_file"] == []
+    assert cli_fx.calls["merge_client_metadata"] == [
+        (("/a.dat", stored, {"sha1": "x"}), {})
+    ]
+
+
 def test_ingest_skip_leaves_stored_files_out_of_the_results(
     tmp_path, monkeypatch, config_fx, cli_fx, capsys
 ):
@@ -1114,7 +1144,10 @@ def test_ingest_free_identifier_is_uploaded_under_skip(
         _ingest_args(paths=[str(path)], identifier="/a.dat", skip=True),
     )
     assert cli_fx.calls["ingest_file"] == [
-        (("/a.dat", str(path)), {"checksum": generate_checksum(path)})
+        (
+            ("/a.dat", str(path)),
+            {"checksum": generate_checksum(path), "client_metadata": None},
+        )
     ]
 
 
@@ -1131,8 +1164,33 @@ def test_ingest_without_options_reads_no_metadata(
     )
     assert cli_fx.calls["retrieve_file_metadata"] == []
     assert cli_fx.calls["ingest_file"] == [
-        (("/a.dat", str(path)), {"checksum": None})
+        (("/a.dat", str(path)), {"checksum": None, "client_metadata": None})
     ]
+
+
+def test_ingest_passes_client_metadata_to_every_file(
+    tmp_path, config_fx, cli_fx
+):
+    """--client-metadata goes with every file of the run."""
+    (tmp_path / "a.dat").write_bytes(b"a")
+    (tmp_path / "b.dat").write_bytes(b"b")
+    cli_fx("ingest_file", return_value={})
+    _run_ingest(
+        config_fx(),
+        _ingest_args(paths=[str(tmp_path)], client_metadata={"sha1": "x"}),
+    )
+    kwargs = [kw for _, kw in cli_fx.calls["ingest_file"]]
+    assert [kw["client_metadata"] for kw in kwargs] == [{"sha1": "x"}] * 2
+
+
+@pytest.mark.parametrize("raw", ["[1]", "nope", '"text"'])
+def test_ingest_refuses_client_metadata_that_is_not_an_object(raw, capsys):
+    """--client-metadata must be a JSON object."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(
+            ["ingest", "a.dat", "--client-metadata", raw]
+        )
+    assert "must be a JSON object" in capsys.readouterr().err
 
 
 def test_extract_leaves_a_matching_file(

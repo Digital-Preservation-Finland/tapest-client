@@ -75,6 +75,17 @@ METADATA_ORDER_CHOICES = [
 # -- Parser construction -----------------------------------------------------
 
 
+def _parse_client_metadata(raw: str) -> dict:
+    """Parse --client-metadata as a JSON object."""
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        value = None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError("must be a JSON object")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with all subcommands."""
     parser = argparse.ArgumentParser(
@@ -138,6 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip",
         action="store_true",
         help="skip files that are already stored and match",
+    )
+    sub.add_argument(
+        "--client-metadata",
+        type=_parse_client_metadata,
+        metavar="JSON",
+        help="JSON object to store with every ingested file",
     )
     sub.set_defaults(func=_run_ingest)
 
@@ -842,7 +859,12 @@ def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
         identifier,
     )
     result = _ingest_one(
-        config, identifier, local_path, args.skip, checksum=args.checksum
+        config,
+        identifier,
+        local_path,
+        args.skip,
+        checksum=args.checksum,
+        client_metadata=args.client_metadata,
     )
     if result is None:
         return
@@ -915,7 +937,8 @@ def _run_ingest(config: Config, args: argparse.Namespace) -> None:
             identifier,
             local_path,
             args.skip,
-            checksum=args.checksum
+            checksum=args.checksum,
+            client_metadata=args.client_metadata,
         )
         if ingested is None:
             skipped_count += 1
@@ -934,7 +957,8 @@ def _ingest_one(
     identifier: str,
     local_path: str,
     skip: bool,
-    checksum: str = None,
+    checksum: str | None = None,
+    client_metadata: dict | None = None,
 ) -> dict | None:
     """Ingest one file. With --skip, do not send a file that is already
     stored with the same content.
@@ -966,13 +990,20 @@ def _ingest_one(
                     f"A different file is already stored with identifier "
                     f"{identifier}; delete it first to reuse the identifier"
                 )
+            tapest_client.merge_client_metadata(
+                config, identifier, existing, client_metadata
+            )
             logger.info(
                 "Skipping file with identifier '%s': already stored",
                 identifier,
             )
             return None
     return tapest_client.ingest_file(
-        config, identifier, local_path, checksum=checksum
+        config,
+        identifier,
+        local_path,
+        checksum=checksum,
+        client_metadata=client_metadata,
     )
 
 
