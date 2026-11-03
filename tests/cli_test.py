@@ -71,6 +71,7 @@ def _ingest_args(**overrides):
         skip=False,
         prefix=None,
         identifier=None,
+        checksum=None,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -107,6 +108,8 @@ def test_ingest_parses_all_options():
             "ingest",
             "--identifier",
             "/id",
+            "--checksum",
+            "aec070645fe53ee3b3763059376134f058cc337247c978add178b6ccdfb0019f",
             "/path",
         ]
     )
@@ -114,6 +117,9 @@ def test_ingest_parses_all_options():
     assert args.config == "/conf"
     assert args.host == "https://h"
     assert args.identifier == "/id"
+    assert args.checksum == (
+        "aec070645fe53ee3b3763059376134f058cc337247c978add178b6ccdfb0019f"
+    )
     assert args.paths == ["/path"]
 
 
@@ -231,8 +237,12 @@ def test_ingest_with_identifier_calls_library(
     path.write_bytes(b"x")
     cli_fx("ingest_file", return_value={"identifier": "/id", "size": 100})
     args = SimpleNamespace(
-        paths=[str(path)], identifier="/id", prefix=None,
-        skip=False, force=False,
+        paths=[str(path)],
+        identifier="/id",
+        prefix=None,
+        checksum=None,
+        skip=False,
+        force=False,
     )
     _run_ingest(config_fx(), args)
     assert _ingested(cli_fx) == [("/id", str(path))]
@@ -247,8 +257,12 @@ def test_ingest_identifier_normalizes_leading_slash(
     path.write_bytes(b"x")
     cli_fx("ingest_file", return_value={"identifier": "/id"})
     args = SimpleNamespace(
-        paths=[str(path)], identifier="id", prefix=None,
-        skip=False, force=False,
+        paths=[str(path)],
+        identifier="id",
+        checksum=None,
+        prefix=None,
+        skip=False,
+        force=False,
     )
     _run_ingest(config_fx(), args)
     assert _ingested(cli_fx) == [("/id", str(path))]

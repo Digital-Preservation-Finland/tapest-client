@@ -123,6 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="identifier for the file; only with exactly one PATH",
     )
     sub.add_argument(
+        "--checksum",
+        default=None,
+        help="sha256 checksum of the file; only with exactly one PATH",
+    )
+    sub.add_argument(
         "--prefix",
         default=None,
         help="prepend this prefix to every derived identifier",
@@ -828,7 +833,7 @@ def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
         identifier,
     )
     result = _ingest_one(
-        config, identifier, local_path, args.skip
+        config, identifier, local_path, args.skip, checksum=args.checksum
     )
     if result is None:
         return
@@ -909,6 +914,7 @@ def _ingest_one(
     identifier: str,
     local_path: str,
     skip: bool,
+    checksum: str = None,
 ) -> dict | None:
     """Ingest one file. With --skip, do not send a file that is already
     stored with the same content.
@@ -925,9 +931,12 @@ def _ingest_one(
     :raises FileAlreadyExistsError: If the identifier is stored with
         different content.
     """
-    checksum = None
+    checksum = f"sha256:{checksum}" if checksum else None
     if skip:
-        checksum = tapest_client.generate_checksum(local_path)
+        checksum = (
+            tapest_client.generate_checksum(local_path) if not checksum
+            else checksum
+        )
         existing = tapest_client.retrieve_file_metadata(
             config, identifier, missing_ok=True
         )
