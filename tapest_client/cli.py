@@ -45,9 +45,11 @@ import dataclasses
 import json
 import logging
 import os
-from pathlib import Path
+import re
 import sys
 import time
+
+from pathlib import Path
 
 import requests
 import tapest_client
@@ -822,7 +824,14 @@ def _run_update_metadata(config: Config, args: argparse.Namespace) -> None:
 def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
     """Ingest the one PATH under the identifier given by --identifier."""
     if len(args.paths) != 1:
-        raise TapestClientError("--identifier accepts exactly one PATH")
+        raise TapestClientError(
+            "--identifier and --checksum accept exactly one PATH"
+        )
+    if args.checksum:
+        if not re.match(r"^[a-f0-9]{64}$", args.checksum):
+            raise TapestClientError(
+                f"Invalid sha256 checksum '{args.checksum}'"
+            )
     local_path = args.paths[0]
     if not Path(local_path).is_file():
         raise TapestClientError(f"Path is not a file: {local_path}")
@@ -887,7 +896,7 @@ def _run_ingest(config: Config, args: argparse.Namespace) -> None:
     derived identifier. --identifier names one file instead, so its
     identifier and its local path can differ.
     """
-    if args.identifier is not None:
+    if args.identifier is not None or args.checksum is not None:
         _ingest_named_file(config, args)
         return
 
