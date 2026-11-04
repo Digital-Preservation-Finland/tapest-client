@@ -249,6 +249,39 @@ def test_ingest_with_identifier_calls_library(
     assert json.loads(capsys.readouterr().out)["identifier"] == "/id"
 
 
+@pytest.mark.parametrize(
+    "checksum,error",
+    (
+        (64*"a", False),
+        (63*"a", True),
+        (32*"1f", False),
+        (64*"g", True),
+    )
+)
+def test_ingest_with_checksum(
+    checksum, error, tmp_path, config_fx, cli_fx, capsys
+):
+    """--checksum gives the identifier of one file."""
+    path = tmp_path / "f.dat"
+    path.write_bytes(b"x")
+    cli_fx("ingest_file", return_value={"identifier": "/id", "size": 100})
+    args = SimpleNamespace(
+        paths=[str(path)],
+        identifier="/id",
+        prefix=None,
+        checksum=checksum,
+        skip=False,
+        force=False,
+    )
+    if error:
+        with pytest.raises(TapestClientError, match="Invalid sha256"):
+            _run_ingest(config_fx(), args)
+    else:
+        _run_ingest(config_fx(), args)
+        assert _ingested(cli_fx) == [("/id", str(path))]
+        assert json.loads(capsys.readouterr().out)["identifier"] == "/id"
+
+
 def test_ingest_identifier_normalizes_leading_slash(
     tmp_path, config_fx, cli_fx
 ):
