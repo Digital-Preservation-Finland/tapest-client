@@ -253,6 +253,7 @@ def test_ingest_with_identifier_calls_library(
     "checksum,error",
     (
         (64*"a", False),
+        (32*"a" + 32*"A", False),
         (63*"a", True),
         (32*"1f", False),
         (64*"g", True),

@@ -827,10 +827,12 @@ def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
         raise TapestClientError(
             "--identifier and --checksum accept exactly one PATH"
         )
+    if args.checksum:
+        args.checksum = args.checksum.lower()
     if args.checksum and not re.match(r"^[a-f0-9]{64}$", args.checksum):
         raise TapestClientError(
             f"Invalid sha256 checksum format '{args.checksum}'. "
-            f"Use 64 lowercase hex digits."
+            f"Use 64 hex digits."
         )
     local_path = args.paths[0]
     if not Path(local_path).is_file():
