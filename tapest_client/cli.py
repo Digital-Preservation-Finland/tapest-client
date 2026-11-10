@@ -824,9 +824,7 @@ def _run_update_metadata(config: Config, args: argparse.Namespace) -> None:
 def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
     """Ingest the one PATH under the identifier given by --identifier."""
     if len(args.paths) != 1:
-        raise TapestClientError(
-            "--identifier and --checksum accept exactly one PATH"
-        )
+        raise TapestClientError("--identifier and accepts exactly one PATH")
     if args.checksum:
         args.checksum = args.checksum.lower()
     if args.checksum and not re.match(r"^[a-f0-9]{64}$", args.checksum):
@@ -898,16 +896,27 @@ def _run_ingest(config: Config, args: argparse.Namespace) -> None:
     derived identifier. --identifier names one file instead, so its
     identifier and its local path can differ.
     """
-    if args.identifier is not None or args.checksum is not None:
+    if args.identifier is not None:
         _ingest_named_file(config, args)
         return
 
     files = _collect_ingest_files(args.paths, args.prefix or "")
+    if len(files) > 1 and args.checksum is not None:
+        raise TapestClientError(
+            f"--checksum is supported only with one path. "
+            f"Trying to ingest '{len(files)}' paths."
+        )
     logger.info("Ingesting %d file(s) ...", len(files))
     ingested_count = 0
     skipped_count = 0
     for identifier, local_path in files:
-        ingested = _ingest_one(config, identifier, local_path, args.skip)
+        ingested = _ingest_one(
+            config,
+            identifier,
+            local_path,
+            args.skip,
+            checksum=args.checksum
+        )
         if ingested is None:
             skipped_count += 1
             continue
