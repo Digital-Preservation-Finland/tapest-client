@@ -734,10 +734,16 @@ def attempt_extract(
 ) -> tuple[bool, int]:
     """Make one extract request.
 
-    Return ``(True, 0)`` and write the file when the service gives the bytes
-    (200). Return ``(False, retry_after)`` when the file is still on tape
-    (202); ``retry_after`` is the server's Retry-After in seconds, or 0 when
-    it gives none. Clean up and raise for any other status.
+    By response status:
+
+    - 206: the rest of the file; append it to the partfile.
+      Return ``(True, 0)``.
+    - 200: the whole file; replace the partfile with it.
+      Return ``(True, 0)``.
+    - 202: the file is still on tape. Return ``(False, retry_after)``,
+      where ``retry_after`` is the server's Retry-After in seconds, or 0.
+    - Any other: remove the partfile (if ``cleanup_on_fail`` is set) and
+      raise :class:`TapestClientError`.
 
     A 202 makes the service mark the file required. A caller can request every
     file once to mark a whole set, then come back for the bytes.
@@ -756,31 +762,34 @@ def attempt_extract(
     path = Path(local_file_pathname + partfile_suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    if path.exists():
+    try:
         range_offset = path.stat().st_size
-        mode = "ab"
-    else:
+    except FileNotFoundError:
         range_offset = 0
+    headers["Range"] = f"bytes={range_offset}-"
+    response = requests.get(
+        url, headers=headers, stream=True, verify=verify_ssl
+    )
+
+    if response.status_code == 202:
+        return False, int(response.headers.get("Retry-After", 0))
+    elif response.status_code == 206:
+        # The rest of the file, from range_offset.
+        mode = "ab"
+    elif response.status_code == 200:
+        # The whole file: the server ignored the range (nginx does for an
+        # empty file), so the partfile starts over.
         mode = "wb"
-
-    with open(path, mode) as f:
-
-        headers["Range"] = f"bytes={range_offset}-"
-        response = requests.get(
-            url, headers=headers, stream=True, verify=verify_ssl
+    else:
+        cleanup_file(config, str(path))
+        raise TapestClientError(
+            f"Failed to extract file {identifier}: "
+            f"{response.status_code} {response.text}"
         )
 
-        if response.status_code == 202:
-            return False, int(response.headers.get("Retry-After", 0))
-        elif response.status_code == 206:
-            for chunk in response.iter_content(chunk_size=8192):
-                f.write(chunk)
-        else:
-            cleanup_file(config, str(path))
-            raise TapestClientError(
-                f"Failed to extract file {identifier}: "
-                f"{response.status_code} {response.text}"
-            )
+    with open(path, mode) as f:
+        for chunk in response.iter_content(chunk_size=8192):
+            f.write(chunk)
 
     actual_size = path.stat().st_size
     if actual_size != file_metadata["size"]:

@@ -245,6 +245,43 @@ def test_partial_extract_with_metadata_success(tmp_path, config_fx, requests_fx)
     assert dest.read_bytes() == b"hello world"
 
 
+def test_extract_with_metadata_zero_size(tmp_path, config_fx, requests_fx):
+    """nginx answers a range request on an empty file with 200."""
+    dest = tmp_path / "out.dat"
+    meta = {
+        **SAMPLE_METADATA,
+        "size": 0,
+        "checksum": (
+            "sha256:"
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        ),
+    }
+    requests_fx.responses["get"] = mock_response(200, content=b"")
+    result = extract_file_with_metadata(config_fx(), meta, str(dest))
+    assert result == meta
+    assert dest.read_bytes() == b""
+
+
+def test_partial_extract_with_metadata_200_restarts(
+    tmp_path, config_fx, requests_fx
+):
+    """A 200 on a resumed extract replaces the partfile, not appends to it.
+
+    The partfile holds "hell", so the client asks for bytes=4-. A 200 means
+    the server ignored the range and sent the whole file; appending it would
+    give "hellhello world".
+    """
+    dest = tmp_path / "out.dat"
+    partfile = tmp_path / "out.dat.tapest-client-partfile"
+    partfile.write_text("hell")
+    requests_fx.responses["get"] = mock_response(200, content=b"hello world")
+    result = extract_file_with_metadata(config_fx(), SAMPLE_METADATA, str(dest))
+    assert requests_fx.calls["get"]["headers"]["Range"] == "bytes=4-"
+    assert result == SAMPLE_METADATA
+    assert dest.read_bytes() == b"hello world"
+    assert not partfile.exists()
+
+
 def test_extract_with_metadata_already_exists(tmp_path, config_fx):
     """Raises FileAlreadyExistsError if the destination is taken."""
     dest = tmp_path / "out.dat"
