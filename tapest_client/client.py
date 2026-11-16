@@ -572,7 +572,9 @@ def _tus_create_with_upload(
         except ValueError:
             body = {}
         if body.get("error") == "identical_duplicate":
-            return body.get("metadata") or body
+            return body.get("metadata") or _closing_metadata(
+                config, identifier, file_id, account_name
+            )
     # Body too large; the caller retries over chunked TUS.
     if response.status_code == 413:
         return None

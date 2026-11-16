@@ -115,6 +115,22 @@ def test_ingest_identical_duplicate_returns_metadata(
     assert result == SAMPLE_METADATA
 
 
+def test_ingest_identical_duplicate_without_metadata_fetches_record(
+    tmp_path, config_fx, requests_fx
+):
+    """A 409 duplicate with no metadata fetches the stored record."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate"}
+    )
+    requests_fx.responses["get"] = mock_response(
+        200, json_data=SAMPLE_METADATA
+    )
+    result = ingest_file(config_fx(), "/pkg/file.dat", str(path))
+    assert result == SAMPLE_METADATA
+
+
 def test_ingest_identical_duplicate_merges_new_client_metadata(
     tmp_path, config_fx, requests_fx, monkeypatch
 ):
@@ -1089,6 +1105,32 @@ def test_recache_by_file_id_reads_the_record_by_it(
     assert recache_file(
         config_fx(), None, str(path), file_id=SAMPLE_FILE_ID
     ) == SAMPLE_METADATA
+
+
+def test_recache_identical_duplicate_without_metadata_reads_by_file_id(
+    tmp_path, config_fx, requests_fx, monkeypatch
+):
+    """A recache 409 duplicate with no metadata fetches the record by
+    file_id, not by identifier."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    requests_fx.responses["get"] = mock_response(
+        200, json_data=SAMPLE_METADATA
+    )
+    requests_fx.responses["post"] = mock_response(
+        409, json_data={"error": "identical_duplicate"}
+    )
+    urls = []
+    real_get = client.requests.get
+    monkeypatch.setattr(
+        client.requests, "get",
+        lambda url, **kw: urls.append(url) or real_get(url, **kw),
+    )
+    result = recache_file(config_fx(), "/pkg/file.dat", str(path))
+    assert result == SAMPLE_METADATA
+    # The first GET reads the record to recache; the second is the fallback.
+    assert len(urls) == 2
+    assert urls[1].endswith(f"file_id={quote(SAMPLE_FILE_ID, safe='')}")
 
 
 def test_recache_needs_a_file_id_in_the_record(tmp_path, config_fx, requests_fx):
