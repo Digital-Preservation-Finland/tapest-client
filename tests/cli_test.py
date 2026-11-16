@@ -259,6 +259,7 @@ def test_ingest_with_identifier_calls_library(
         (63*"a", True),
         (32*"1f", False),
         (64*"g", True),
+        (64*"a" + "\n", True),
     )
 )
 def test_ingest_with_checksum(
@@ -286,6 +287,24 @@ def test_ingest_with_checksum(
         assert json.loads(capsys.readouterr().out)["identifier"] == "/id"
 
 
+def test_ingest_path_checksum_is_checked_and_lowercased(
+    tmp_path, config_fx, cli_fx
+):
+    """--checksum with a plain PATH gets the same checks as --identifier."""
+    path = tmp_path / "f.dat"
+    path.write_bytes(b"x")
+    cli_fx("ingest_file", return_value={})
+    with pytest.raises(TapestClientError, match="Invalid sha256"):
+        _run_ingest(
+            config_fx(), _ingest_args(paths=[str(path)], checksum="xyz")
+        )
+    _run_ingest(
+        config_fx(), _ingest_args(paths=[str(path)], checksum=64 * "A")
+    )
+    kwargs = [kw for _, kw in cli_fx.calls["ingest_file"]]
+    assert kwargs[0]["checksum"] == "sha256:" + 64 * "a"
+
+
 def test_ingest_identifier_normalizes_leading_slash(
     tmp_path, config_fx, cli_fx
 ):
@@ -309,11 +328,8 @@ def test_ingest_identifier_normalizes_leading_slash(
 def test_ingest_identifier_needs_exactly_one_path(config_fx, cli_fx):
     """--identifier with two paths is an error."""
     cli_fx("ingest_file")
-    args = SimpleNamespace(
-        paths=["/a", "/b"], identifier="/id", prefix=None,
-        skip=False, force=False, client_metadata=None,
-    )
-    with pytest.raises(TapestClientError):
+    args = _ingest_args(paths=["/a", "/b"], identifier="/id")
+    with pytest.raises(TapestClientError, match="exactly one PATH"):
         _run_ingest(config_fx(), args)
 
 
