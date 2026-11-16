@@ -617,7 +617,9 @@ def ingest_file(
     :param account_name: Per-call override for ``X-TAPEST-Account``.
         Falls back to ``config.storage_account_name`` if unset.
     :param client_metadata: JSON object to store with the file, for
-        example extra checksums.
+        example extra checksums. A later ingest does not change it.
+    :raises TapestClientError: If the file is stored already with other
+        client metadata.
     """
     size, metadata = _ingest_metadata(
         identifier, local_file_pathname, checksum, client_metadata
@@ -643,59 +645,33 @@ def ingest_file(
             client_metadata=client_metadata,
         )
     # The upload metadata does not reach a record that was there already: an
-    # identical duplicate, a resumed upload or a pending reservation.
-    return merge_client_metadata(
-        config, identifier, result, client_metadata, account_name=account_name
-    )
+    # identical duplicate or a resumed upload.
+    check_client_metadata(identifier, result, client_metadata)
+    return result
 
 
-def merge_client_metadata(
-    config: Config,
-    identifier: str,
-    record: dict,
-    client_metadata: dict | None,
-    account_name: str | None = None,
-) -> dict:
-    """Merge ``client_metadata`` into a stored file ``record``.
+def check_client_metadata(
+    identifier: str, record: dict, client_metadata: dict | None
+) -> None:
+    """Check that a stored file ``record`` has ``client_metadata``.
 
-    The keys of ``client_metadata`` override the stored ones, and the other
-    stored keys stay. The service replaces the whole object, so the merged
-    object is sent, and nothing is sent when it equals the stored one.
-    Returns the updated record, or ``record`` when nothing changed.
-    See :func:`ingest_file` for the semantics of ``account_name``.
+    The service stores the client metadata at ingest and the client cannot
+    change it later. Nothing is checked when ``client_metadata`` is None.
 
-    :raises TapestClientError: If the service refuses the merged object.
+    :raises TapestClientError: If the stored client metadata is different.
     """
-    stored = record.get("client_metadata")
-    if not isinstance(stored, dict):
-        stored = {}
-    merged = {**stored, **(client_metadata or {})}
-    # Compare as JSON: in Python 1 == True == 1.0.
-    if json.dumps(merged, sort_keys=True) == json.dumps(
-        stored, sort_keys=True
+    if client_metadata is None:
+        return
+    # Compare as JSON: in Python 1 == True == 1.0. The round trip makes every
+    # key a string, as the service stores it.
+    given = json.loads(json.dumps(client_metadata))
+    if json.dumps(given, sort_keys=True) != json.dumps(
+        record.get("client_metadata"), sort_keys=True
     ):
-        return record
-    # Only a token that is not a storage client token gets the file_id.
-    file_id = record.get("file_id")
-    if not file_id:
         raise TapestClientError(
-            f"File {identifier} is stored, but its client_metadata was not "
-            "updated: the record has no file_id"
+            f"File {identifier} is stored, but with other client_metadata; "
+            "it cannot be changed"
         )
-    # ponytail: read-merge-write, so a concurrent writer of the same file
-    # can lose its change; fine with one writer per account.
-    try:
-        return update_file_metadata(
-            config,
-            file_id,
-            {"client_metadata": merged},
-            account_name=account_name,
-        )
-    except TapestClientError as error:
-        raise TapestClientError(
-            f"File {identifier} is stored, but its client_metadata was not "
-            f"updated: {error}"
-        ) from error
 
 
 def recache_file(

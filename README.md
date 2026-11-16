@@ -119,14 +119,11 @@ to store more checksums. Its JSON must be at most 4096 bytes as UTF-8, without
 numbers, booleans and `null`, and a key is not empty, has no `.` and does not
 start with `$`.
 
-If the file is stored already (a file that `--skip` skips, an identical file,
-or an upload that continues an interrupted upload), the client merges the
-object into the stored `client_metadata`: its keys replace the stored keys,
-and the other stored keys stay. The merged object must also fit in 4096
-bytes. A stored value that is not an object (from an older release) is
-replaced. The client sends an update only when the result differs from the
-stored object. The update names the file by its `file_id`, so a storage
-client token cannot merge: the client gives an error.
+The service stores the object at ingest, and a later ingest does not change
+it. If the file is stored already (a file that `--skip` skips, an
+identical file, or an upload that continues an interrupted upload) and its
+stored `client_metadata` is different from the object, the client gives an
+error.
 
 Examples:
 
@@ -232,14 +229,6 @@ JSON can be provided as:
 - From file: `tapest-client update-metadata /id --file update.json`
 - From stdin: `cat update.json | tapest-client update-metadata /id --stdin`
 - From stdin (POSIX): `cat update.json | tapest-client update-metadata /id -`
-
-An update of `client_metadata` replaces the stored object. The value `""`
-clears the field:
-
-```
-tapest-client update-metadata /id '{"client_metadata": {"sha1": "da39..."}}'
-tapest-client update-metadata /id '{"client_metadata": ""}'
-```
 
 ### Output
 

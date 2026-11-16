@@ -131,107 +131,58 @@ def test_ingest_identical_duplicate_without_metadata_fetches_record(
     assert result == SAMPLE_METADATA
 
 
-def test_ingest_identical_duplicate_merges_new_client_metadata(
-    tmp_path, config_fx, requests_fx, monkeypatch
+@pytest.mark.parametrize(
+    "stored, given",
+    [
+        ({"a": 1}, {"a": 1}),
+        ({"a": 1}, None),
+        (None, None),
+        ({"1": "a"}, {1: "a"}),
+    ],
+)
+def test_ingest_of_a_stored_file_with_the_same_client_metadata(
+    stored, given, tmp_path, config_fx, requests_fx
 ):
-    """An identical file stored already gets the new client metadata merged
-    into the stored object, sent whole with one PATCH."""
+    """A stored file with the same client metadata, or none given, is fine
+    and no update goes out."""
     path = tmp_path / "file.dat"
     path.write_bytes(b"hello world")
-    stored = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 2}}
-    merged = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 3, "c": 4}}
+    record = {**SAMPLE_METADATA, "client_metadata": stored}
     requests_fx.responses["post"] = mock_response(
-        409, json_data={"error": "identical_duplicate", "metadata": stored}
-    )
-    requests_fx.responses["patch"] = mock_response(200, json_data=merged)
-    urls = []
-    real_patch = client.requests.patch
-    monkeypatch.setattr(
-        client.requests, "patch",
-        lambda url, **kw: urls.append(url) or real_patch(url, **kw),
+        409, json_data={"error": "identical_duplicate", "metadata": record}
     )
     result = ingest_file(
-        config_fx(), "/pkg/file.dat", str(path),
-        client_metadata={"b": 3, "c": 4},
+        config_fx(), "/pkg/file.dat", str(path), client_metadata=given
     )
-    assert result == merged
-    assert requests_fx.calls["patch"]["json"] == {
-        "client_metadata": {"a": 1, "b": 3, "c": 4}
-    }
-    assert urls[0].endswith(f"file_id={quote(SAMPLE_FILE_ID, safe='')}")
-
-
-def test_ingest_merge_without_file_id_says_the_file_is_stored(
-    tmp_path, config_fx, requests_fx
-):
-    """A storage client token gets no file_id, so it cannot merge."""
-    path = tmp_path / "file.dat"
-    path.write_bytes(b"hello world")
-    stored = {k: v for k, v in SAMPLE_METADATA.items() if k != "file_id"}
-    requests_fx.responses["post"] = mock_response(
-        409, json_data={"error": "identical_duplicate", "metadata": stored}
-    )
-    with pytest.raises(TapestClientError, match="has no file_id"):
-        ingest_file(
-            config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
-        )
+    assert result == record
     assert "patch" not in requests_fx.calls
 
 
-def test_ingest_merge_sends_a_change_of_type(
-    tmp_path, config_fx, requests_fx
+@pytest.mark.parametrize(
+    "stored, given",
+    [
+        ({"a": 1, "b": 2}, {"a": 1}),
+        ({"f": 1}, {"f": True}),
+        (None, {"a": 1}),
+        ("legacy", {"a": 1}),
+    ],
+    ids=["subset", "type", "none-stored", "legacy-string"],
+)
+def test_ingest_of_a_stored_file_with_other_client_metadata_fails(
+    stored, given, tmp_path, config_fx, requests_fx
 ):
-    """A value that changes only its JSON type (1 to true) is sent."""
+    """The client cannot change the client metadata of a stored file: other
+    client metadata is an error, and no update goes out."""
     path = tmp_path / "file.dat"
     path.write_bytes(b"hello world")
-    stored = {**SAMPLE_METADATA, "client_metadata": {"f": 1}}
+    record = {**SAMPLE_METADATA, "client_metadata": stored}
     requests_fx.responses["post"] = mock_response(
-        409, json_data={"error": "identical_duplicate", "metadata": stored}
+        409, json_data={"error": "identical_duplicate", "metadata": record}
     )
-    requests_fx.responses["patch"] = mock_response(200, json_data=stored)
-    ingest_file(
-        config_fx(), "/pkg/file.dat", str(path), client_metadata={"f": True}
-    )
-    assert requests_fx.calls["patch"]["json"] == {
-        "client_metadata": {"f": True}
-    }
-
-
-def test_ingest_merge_refused_says_the_file_is_stored(
-    tmp_path, config_fx, requests_fx
-):
-    """A refused merge names the stored file, so the user knows only the
-    metadata update failed."""
-    path = tmp_path / "file.dat"
-    path.write_bytes(b"hello world")
-    requests_fx.responses["post"] = mock_response(
-        409,
-        json_data={
-            "error": "identical_duplicate",
-            "metadata": SAMPLE_METADATA,
-        },
-    )
-    requests_fx.responses["patch"] = mock_response(422, text="too big")
-    with pytest.raises(TapestClientError, match="is stored, but its"):
+    with pytest.raises(TapestClientError, match="other client_metadata"):
         ingest_file(
-            config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
+            config_fx(), "/pkg/file.dat", str(path), client_metadata=given
         )
-
-
-def test_ingest_sends_no_patch_when_client_metadata_is_stored(
-    tmp_path, config_fx, requests_fx
-):
-    """No PATCH goes out when the record has the client metadata already."""
-    path = tmp_path / "file.dat"
-    path.write_bytes(b"hello world")
-    stored = {**SAMPLE_METADATA, "client_metadata": {"a": 1, "b": 2}}
-    requests_fx.responses["post"] = mock_response(
-        409, json_data={"error": "identical_duplicate", "metadata": stored}
-    )
-    result = ingest_file(
-        config_fx(), "/pkg/file.dat", str(path), client_metadata={"a": 1}
-    )
-    assert result == stored
     assert "patch" not in requests_fx.calls
 
 

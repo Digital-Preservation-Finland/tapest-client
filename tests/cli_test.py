@@ -1047,30 +1047,33 @@ def test_ingest_skip_sends_nothing_for_a_stored_file(
     assert capsys.readouterr().out == ""
 
 
-def test_ingest_skip_merges_client_metadata_into_a_stored_file(
-    tmp_path, config_fx, cli_fx
+@pytest.mark.parametrize("stored", [{"sha1": "x"}, {"sha1": "y"}, None])
+def test_ingest_skip_checks_the_client_metadata_of_a_stored_file(
+    stored, tmp_path, config_fx, cli_fx
 ):
-    """--skip sends no file, but merges --client-metadata into the stored
-    record."""
+    """--skip sends no file. The stored client metadata must be the same as
+    --client-metadata: the client cannot change it."""
     path = tmp_path / "a.dat"
     path.write_bytes(b"hello world")
-    stored = {"identifier": "/a.dat", "checksum": generate_checksum(path)}
-    cli_fx("retrieve_file_metadata", return_value=stored)
+    record = {
+        "identifier": "/a.dat",
+        "checksum": generate_checksum(path),
+        "client_metadata": stored,
+    }
+    cli_fx("retrieve_file_metadata", return_value=record)
     cli_fx("ingest_file")
-    cli_fx("merge_client_metadata")
-    _run_ingest(
-        config_fx(),
-        _ingest_args(
-            paths=[str(path)],
-            identifier="/a.dat",
-            skip=True,
-            client_metadata={"sha1": "x"},
-        ),
+    args = _ingest_args(
+        paths=[str(path)],
+        identifier="/a.dat",
+        skip=True,
+        client_metadata={"sha1": "x"},
     )
+    if stored == {"sha1": "x"}:
+        _run_ingest(config_fx(), args)
+    else:
+        with pytest.raises(TapestClientError, match="other client_metadata"):
+            _run_ingest(config_fx(), args)
     assert cli_fx.calls["ingest_file"] == []
-    assert cli_fx.calls["merge_client_metadata"] == [
-        (("/a.dat", stored, {"sha1": "x"}), {})
-    ]
 
 
 def test_ingest_skip_leaves_stored_files_out_of_the_results(
