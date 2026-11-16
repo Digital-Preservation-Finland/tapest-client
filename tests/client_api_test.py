@@ -36,7 +36,6 @@ from tapest_client.client import (
     retrieve_metadata,
     mark_required,
     retrieve_status,
-    _tus_upload_file,
 )
 
 from tests.conftest import mock_response
@@ -604,6 +603,20 @@ def test_ca_cert_path_ignored_when_verify_ssl_false(config_fx, requests_fx):
     assert requests_fx.calls["get"]["verify"] is False
 
 
+def _upload(config, identifier, path, chunk_size=None):
+    """Upload ``path`` over chunked TUS, as ingest_file does."""
+    size, metadata = client._ingest_metadata(identifier, path)
+    return client._tus_upload(
+        config=config,
+        identifier=identifier,
+        path=path,
+        size=size,
+        metadata=metadata,
+        account_name=None,
+        chunk_size=chunk_size,
+    )
+
+
 @pytest.mark.usefixtures("mock_tus_endpoints")
 def test_tus_upload(tmp_path, config_fx):
     """Test that we can upload with the tusclient without any issues."""
@@ -611,7 +624,7 @@ def test_tus_upload(tmp_path, config_fx):
     path.write_bytes(b"my test file")
     identifier = "this/is/my/test/file.dat"
     config = config_fx()
-    _tus_upload_file(
+    _upload(
         config=config,
         identifier=identifier,
         path=str(path),
@@ -640,7 +653,7 @@ def test_tus_failure_reports_the_server_detail(
         status_code=409,
     )
     with pytest.raises(TapestClientError) as error:
-        _tus_upload_file(
+        _upload(
             config=config_fx(), identifier="/big.dat", path=str(path)
         )
     assert str(error.value) == (
@@ -664,7 +677,7 @@ def test_tus_conflict_over_a_chunk_drops_the_resume_state(
         status_code=409,
     )
     with pytest.raises(TapestClientError, match="A file already exists"):
-        _tus_upload_file(
+        _upload(
             config=config_fx(), identifier="/big.dat", path=str(path)
         )
     assert not _tus_storage_path("/big.dat").exists()
@@ -682,7 +695,7 @@ def test_tus_failure_that_is_not_a_conflict_is_left_as_it_is(
         re.compile(f"^{config_fx().host}/tus"), text="", status_code=500
     )
     with pytest.raises(TusCommunicationError):
-        _tus_upload_file(
+        _upload(
             config=config_fx(), identifier="/big.dat", path=str(path)
         )
 
@@ -719,7 +732,7 @@ def test_tus_conflict_raises_the_server_detail(
         json={"detail": "A file already exists"},
     )
     with pytest.raises(TapestClientError, match="A file already exists"):
-        _tus_upload_file(
+        _upload(
             config=config, identifier="/dup.dat", path=str(path)
         )
 
@@ -731,7 +744,7 @@ def test_tus_upload_of_same_file_under_two_identifiers(tmp_path, config_fx):
     path.write_bytes(b"the very same bytes")
     config = config_fx()
     for identifier in ("/dup/first.dat", "/dup/second.dat"):
-        _tus_upload_file(
+        _upload(
             config=config, identifier=identifier, path=str(path)
         )
 
@@ -754,7 +767,7 @@ def test_ingest_file_uses_chunked_tus_over_the_threshold(
         return {"ok": True}
 
     monkeypatch.setattr(client, "_creation_with_upload_max", lambda config: 10)
-    monkeypatch.setattr(client, "_tus_upload_file", fake_tus)
+    monkeypatch.setattr(client, "_tus_upload", fake_tus)
     result = client.ingest_file(config_fx(), "/big.dat", str(path))
     assert used.get("tus") is True
     assert result == {"ok": True}
@@ -778,7 +791,7 @@ def test_ingest_file_uses_creation_with_upload_under_the_threshold(
     monkeypatch.setattr(
         client, "_creation_with_upload_max", lambda config: 1000
     )
-    monkeypatch.setattr(client, "_tus_upload_file", fail_tus)
+    monkeypatch.setattr(client, "_tus_upload", fail_tus)
     client.ingest_file(config_fx(), "/small.dat", str(path))
     assert requests_fx.calls["post"] is not None
 
@@ -796,7 +809,7 @@ def test_ingest_creation_with_upload_413_falls_back_to_chunked(
         used["tus"] = True
         return SAMPLE_METADATA
 
-    monkeypatch.setattr(client, "_tus_upload_file", fake_tus)
+    monkeypatch.setattr(client, "_tus_upload", fake_tus)
     result = client.ingest_file(config_fx(), "/small.dat", str(path))
     assert used.get("tus") is True
     assert result == SAMPLE_METADATA
@@ -880,7 +893,7 @@ def test_tus_upload_uses_the_chunk_size_of_the_configuration(
         return real(chunk_size=chunk_size)
 
     monkeypatch.setattr(client, "parse_chunk_size", spy)
-    client._tus_upload_file(
+    _upload(
         config=config, identifier="/file.dat", path=str(path)
     )
     assert seen["chunk_size"] == "500 MiB"
@@ -968,7 +981,7 @@ def test_creation_with_upload_broken_connection_falls_back_to_chunked(
         used["tus"] = True
         return SAMPLE_METADATA
 
-    monkeypatch.setattr(client, "_tus_upload_file", fake_tus)
+    monkeypatch.setattr(client, "_tus_upload", fake_tus)
     result = ingest_file(config_fx(), "/pkg/file.dat", str(path))
 
     assert used.get("tus") is True
@@ -1084,14 +1097,15 @@ def test_recache_identical_duplicate_without_metadata_reads_by_file_id(
     assert urls[1].endswith(f"file_id={quote(SAMPLE_FILE_ID, safe='')}")
 
 
-def test_ingest_refuses_non_finite_client_metadata(tmp_path, config_fx):
-    """A library caller cannot send NaN as client metadata."""
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_ingest_refuses_non_finite_client_metadata(value, tmp_path, config_fx):
+    """NaN and Infinity are not valid JSON, so ingest refuses them."""
     path = tmp_path / "file.dat"
     path.write_bytes(b"hello world")
     with pytest.raises(TapestClientError, match="not valid JSON"):
         ingest_file(
             config_fx(), "/pkg/file.dat", str(path),
-            client_metadata={"x": float("nan")},
+            client_metadata={"x": float(value)},
         )
 
 

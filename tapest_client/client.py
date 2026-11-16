@@ -474,42 +474,6 @@ def _ingest_metadata(
     return stat.st_size, metadata
 
 
-def _tus_upload_file(
-    config: Config,
-    identifier: str,
-    path: str,
-    checksum: str | None = None,
-    account_name: str | None = None,
-    chunk_size: str | None = None,
-    client_metadata: dict | None = None,
-):
-    """Ingest a local file via TUS endpoint.
-
-    :param config: Config instance.
-    :param identifier: File identifier.
-    :param path: local file URI.
-    :param checksum: Pre-given checksum so that checksum calculation
-        can be given during this function's call.
-    :param account_name: Per-call override for ``X-TAPEST-Account``.
-        Falls back to ``config.storage_account_name`` if unset.
-    :param chunk_size: Size of chunks to send as part of TUS upload.
-        Falls back to ``config.tus_chunk_size`` if unset.
-    :param client_metadata: See :func:`ingest_file`.
-    """
-    size, metadata = _ingest_metadata(
-        identifier, path, checksum, client_metadata
-    )
-    return _tus_upload(
-        config=config,
-        identifier=identifier,
-        path=path,
-        size=size,
-        metadata=metadata,
-        account_name=account_name,
-        chunk_size=chunk_size,
-    )
-
-
 def _tus_create_with_upload(
     config: Config,
     identifier: str,
@@ -636,13 +600,14 @@ def ingest_file(
             account_name=account_name,
         )
     if result is None:
-        result = _tus_upload_file(
+        result = _tus_upload(
             config=config,
             identifier=identifier,
             path=local_file_pathname,
-            checksum=metadata["X-TAPEST-Checksum"],
+            size=size,
+            metadata=metadata,
             account_name=account_name,
-            client_metadata=client_metadata,
+            chunk_size=None,
         )
     # The upload metadata does not reach a record that was there already: an
     # identical duplicate or a resumed upload.
