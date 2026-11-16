@@ -1133,6 +1133,17 @@ def test_recache_identical_duplicate_without_metadata_reads_by_file_id(
     assert urls[1].endswith(f"file_id={quote(SAMPLE_FILE_ID, safe='')}")
 
 
+def test_ingest_refuses_non_finite_client_metadata(tmp_path, config_fx):
+    """A library caller cannot send NaN as client metadata."""
+    path = tmp_path / "file.dat"
+    path.write_bytes(b"hello world")
+    with pytest.raises(TapestClientError, match="not valid JSON"):
+        ingest_file(
+            config_fx(), "/pkg/file.dat", str(path),
+            client_metadata={"x": float("nan")},
+        )
+
+
 def test_recache_needs_a_file_id_in_the_record(tmp_path, config_fx, requests_fx):
     """A storage client token gets no file_id in its records: a recache
     can't proceed, and nothing is uploaded."""

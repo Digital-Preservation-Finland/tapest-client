@@ -1199,7 +1199,14 @@ def test_ingest_passes_client_metadata_to_every_file(
     assert [kw["client_metadata"] for kw in kwargs] == [{"sha1": "x"}] * 2
 
 
-@pytest.mark.parametrize("raw", ["[1]", "nope", '"text"'])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[1]", "nope", '"text"',
+        '{"x": NaN}', '{"x": -Infinity}', '{"x": 1e400}',
+        '{"x": ' + "[" * 100000 + "]" * 100000 + "}",
+    ],
+)
 def test_ingest_refuses_client_metadata_that_is_not_an_object(raw, capsys):
     """--client-metadata must be a JSON object."""
     with pytest.raises(SystemExit):

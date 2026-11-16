@@ -79,7 +79,9 @@ def _parse_client_metadata(raw: str) -> dict:
     """Parse --client-metadata as a JSON object."""
     try:
         value = json.loads(raw)
-    except json.JSONDecodeError:
+        # NaN, Infinity and 1e400 parse, but are not valid JSON.
+        json.dumps(value, allow_nan=False)
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict):
         raise argparse.ArgumentTypeError("must be a JSON object")

@@ -463,9 +463,14 @@ def _ingest_metadata(
     }
     if client_metadata is not None:
         # Raw UTF-8, not \uXXXX escapes: half the header size for non-ASCII.
-        metadata["X-TAPEST-Client-Metadata"] = json.dumps(
-            client_metadata, ensure_ascii=False
-        )
+        try:
+            metadata["X-TAPEST-Client-Metadata"] = json.dumps(
+                client_metadata, ensure_ascii=False, allow_nan=False
+            )
+        except (ValueError, TypeError, RecursionError) as error:
+            raise TapestClientError(
+                f"client_metadata is not valid JSON: {error}"
+            ) from error
     return stat.st_size, metadata
 
 
