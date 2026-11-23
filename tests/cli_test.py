@@ -1203,20 +1203,29 @@ def test_ingest_passes_client_metadata_to_every_file(
 
 
 @pytest.mark.parametrize(
-    "raw",
+    "raw,error",
     [
-        "[1]", "nope", '"text"',
-        '{"x": NaN}', '{"x": -Infinity}', '{"x": 1e400}',
-        '{"x": ' + "[" * 100000 + "]" * 100000 + "}",
+        ("[1]", "must be a JSON object"),
+        ('"text"', "must be a JSON object"),
+        ("nope", "not valid JSON: Expecting value"),
+        ('{"x": NaN}', "not valid JSON: Out of range float"),
+        ('{"x": -Infinity}', "not valid JSON: Out of range float"),
+        ('{"x": 1e400}', "not valid JSON: Out of range float"),
+        (
+            '{"x": ' + "[" * 100000 + "]" * 100000 + "}",
+            "not valid JSON: maximum recursion depth",
+        ),
     ],
 )
-def test_ingest_refuses_client_metadata_that_is_not_an_object(raw, capsys):
-    """--client-metadata must be a JSON object."""
+def test_ingest_refuses_client_metadata_that_is_not_an_object(
+    raw, error, capsys
+):
+    """--client-metadata must be a valid JSON object."""
     with pytest.raises(SystemExit):
         build_parser().parse_args(
             ["ingest", "a.dat", "--client-metadata", raw]
         )
-    assert "must be a JSON object" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
 
 
 def test_extract_leaves_a_matching_file(

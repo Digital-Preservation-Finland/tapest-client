@@ -81,8 +81,8 @@ def _parse_client_metadata(raw: str) -> dict:
         value = json.loads(raw)
         # NaN, Infinity and 1e400 parse, but are not valid JSON.
         json.dumps(value, allow_nan=False)
-    except (ValueError, RecursionError):
-        value = None
+    except (ValueError, RecursionError) as exc:
+        raise argparse.ArgumentTypeError(f"not valid JSON: {exc}") from exc
     if not isinstance(value, dict):
         raise argparse.ArgumentTypeError("must be a JSON object")
     return value
