@@ -115,9 +115,7 @@ the local path can be different. It accepts exactly one PATH.
 `--client-metadata` gives a JSON object. The service stores this object with
 each new file of the run, in the field `client_metadata`. Use it, for example,
 to store more checksums. Its JSON must be at most 4096 bytes as UTF-8, without
-`NaN` or `Infinity`. Objects nest at most 3 deep, an array holds only strings,
-numbers, booleans and `null`, and a key is not empty, has no `.` and does not
-start with `$`.
+`NaN` or `Infinity`, and no key at any depth starts with `$`.
 
 The service stores the object at ingest, and a later ingest does not change
 it. If the file is stored already (a file that `--skip` skips, an
