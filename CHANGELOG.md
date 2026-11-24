@@ -11,9 +11,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - `ingest_file` takes `client_metadata`, a JSON object that the service stores
   with the file. `ingest --client-metadata JSON` gives the same object to each
   file of the run. The object is stored at ingest, and a later ingest does
-  not change it. For a file that is stored already with other
-  `client_metadata`, the ingest gives an error. `check_client_metadata` does
-  this check for a record. The API must support `client_metadata` as a JSON
+  not change it: for a file that is stored already, the stored
+  `client_metadata` stays. The API must support `client_metadata` as a JSON
   object.
 
 ## 0.0.14 - 2026-11-03

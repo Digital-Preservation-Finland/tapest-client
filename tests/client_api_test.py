@@ -134,16 +134,17 @@ def test_ingest_identical_duplicate_without_metadata_fetches_record(
     "stored, given",
     [
         ({"a": 1}, {"a": 1}),
+        ({"a": 1}, {"a": 2}),
         ({"a": 1}, None),
-        (None, None),
-        ({"1": "a"}, {1: "a"}),
+        (None, {"a": 1}),
     ],
+    ids=["same", "other", "none-given", "none-stored"],
 )
-def test_ingest_of_a_stored_file_with_the_same_client_metadata(
+def test_ingest_of_a_stored_file_returns_the_stored_client_metadata(
     stored, given, tmp_path, config_fx, requests_fx
 ):
-    """A stored file with the same client metadata, or none given, is fine
-    and no update goes out."""
+    """The client cannot change the client metadata of a stored file: the
+    ingest gives the stored record, and no update goes out."""
     path = tmp_path / "file.dat"
     path.write_bytes(b"hello world")
     record = {**SAMPLE_METADATA, "client_metadata": stored}
@@ -154,34 +155,6 @@ def test_ingest_of_a_stored_file_with_the_same_client_metadata(
         config_fx(), "/pkg/file.dat", str(path), client_metadata=given
     )
     assert result == record
-    assert "patch" not in requests_fx.calls
-
-
-@pytest.mark.parametrize(
-    "stored, given",
-    [
-        ({"a": 1, "b": 2}, {"a": 1}),
-        ({"f": 1}, {"f": True}),
-        (None, {"a": 1}),
-        ("legacy", {"a": 1}),
-    ],
-    ids=["subset", "type", "none-stored", "legacy-string"],
-)
-def test_ingest_of_a_stored_file_with_other_client_metadata_fails(
-    stored, given, tmp_path, config_fx, requests_fx
-):
-    """The client cannot change the client metadata of a stored file: other
-    client metadata is an error, and no update goes out."""
-    path = tmp_path / "file.dat"
-    path.write_bytes(b"hello world")
-    record = {**SAMPLE_METADATA, "client_metadata": stored}
-    requests_fx.responses["post"] = mock_response(
-        409, json_data={"error": "identical_duplicate", "metadata": record}
-    )
-    with pytest.raises(TapestClientError, match="other client_metadata"):
-        ingest_file(
-            config_fx(), "/pkg/file.dat", str(path), client_metadata=given
-        )
     assert "patch" not in requests_fx.calls
 
 

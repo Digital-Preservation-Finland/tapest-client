@@ -1033,11 +1033,11 @@ def test_ingest_skip_sends_nothing_for_a_stored_file(
 
 
 @pytest.mark.parametrize("stored", [{"sha1": "x"}, {"sha1": "y"}, None])
-def test_ingest_skip_checks_the_client_metadata_of_a_stored_file(
+def test_ingest_skip_ignores_the_client_metadata_of_a_stored_file(
     stored, tmp_path, config_fx, cli_fx
 ):
-    """--skip sends no file. The stored client metadata must be the same as
-    --client-metadata: the client cannot change it."""
+    """--skip sends no file, whatever client metadata the stored file has:
+    the client cannot change it."""
     path = tmp_path / "a.dat"
     path.write_bytes(b"hello world")
     record = {
@@ -1053,11 +1053,7 @@ def test_ingest_skip_checks_the_client_metadata_of_a_stored_file(
         skip=True,
         client_metadata={"sha1": "x"},
     )
-    if stored == {"sha1": "x"}:
-        _run_ingest(config_fx(), args)
-    else:
-        with pytest.raises(TapestClientError, match="other client_metadata"):
-            _run_ingest(config_fx(), args)
+    _run_ingest(config_fx(), args)
     assert cli_fx.calls["ingest_file"] == []
 
 

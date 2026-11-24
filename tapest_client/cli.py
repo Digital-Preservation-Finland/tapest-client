@@ -996,9 +996,6 @@ def _ingest_one(
                     f"A different file is already stored with identifier "
                     f"{identifier}; delete it first to reuse the identifier"
                 )
-            tapest_client.check_client_metadata(
-                identifier, existing, client_metadata
-            )
             logger.info(
                 "Skipping file with identifier '%s': already stored",
                 identifier,

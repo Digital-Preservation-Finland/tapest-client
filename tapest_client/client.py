@@ -581,9 +581,8 @@ def ingest_file(
     :param account_name: Per-call override for ``X-TAPEST-Account``.
         Falls back to ``config.storage_account_name`` if unset.
     :param client_metadata: JSON object to store with the file, for
-        example extra checksums. A later ingest does not change it.
-    :raises TapestClientError: If the file is stored already with other
-        client metadata.
+        example extra checksums. A later ingest does not change it: the
+        returned record has the stored client metadata.
     """
     size, metadata = _ingest_metadata(
         identifier, local_file_pathname, checksum, client_metadata
@@ -609,33 +608,7 @@ def ingest_file(
             account_name=account_name,
             chunk_size=None,
         )
-    # A resumed upload keeps the Upload-Metadata of its first POST.
-    check_client_metadata(identifier, result, client_metadata)
     return result
-
-
-def check_client_metadata(
-    identifier: str, record: dict, client_metadata: dict | None
-) -> None:
-    """Check that a stored file ``record`` has ``client_metadata``.
-
-    The service stores the client metadata at ingest and the client cannot
-    change it later. Nothing is checked when ``client_metadata`` is None.
-
-    :raises TapestClientError: If the stored client metadata is different.
-    """
-    if client_metadata is None:
-        return
-    # Compare as JSON: in Python 1 == True == 1.0. The round trip makes every
-    # key a string, as the service stores it.
-    given = json.loads(json.dumps(client_metadata))
-    if json.dumps(given, sort_keys=True) != json.dumps(
-        record.get("client_metadata"), sort_keys=True
-    ):
-        raise TapestClientError(
-            f"File {identifier} is stored, but with other client_metadata; "
-            "it cannot be changed"
-        )
 
 
 def recache_file(

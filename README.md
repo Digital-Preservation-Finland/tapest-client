@@ -121,9 +121,9 @@ start with `$`.
 
 The service stores the object at ingest, and a later ingest does not change
 it. If the file is stored already (a file that `--skip` skips, an
-identical file, or an upload that continues an interrupted upload) and its
-stored `client_metadata` is different from the object, the client gives an
-error.
+identical file, or an upload that continues an interrupted upload), the
+stored `client_metadata` stays, also when it is different from the object.
+The client does not compare them.
 
 Examples:
 
