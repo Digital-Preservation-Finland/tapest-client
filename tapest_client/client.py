@@ -609,8 +609,7 @@ def ingest_file(
             account_name=account_name,
             chunk_size=None,
         )
-    # The upload metadata does not reach a record that was there already: an
-    # identical duplicate or a resumed upload.
+    # A resumed upload keeps the Upload-Metadata of its first POST.
     check_client_metadata(identifier, result, client_metadata)
     return result
 

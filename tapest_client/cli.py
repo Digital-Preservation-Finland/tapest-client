@@ -88,6 +88,16 @@ def _parse_client_metadata(raw: str) -> dict:
     return value
 
 
+def _parse_checksum(raw: str) -> str:
+    """Parse --checksum as a sha256 of 64 hex digits, in lower case."""
+    value = raw.lower()
+    if not re.fullmatch(r"[a-f0-9]{64}", value):
+        raise argparse.ArgumentTypeError(
+            f"{raw!r} is not a sha256 of 64 hex digits"
+        )
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with all subcommands."""
     parser = argparse.ArgumentParser(
@@ -140,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument(
         "--checksum",
         default=None,
+        type=_parse_checksum,
         help="sha256 checksum of the file; only with exactly one PATH",
     )
     sub.add_argument(
@@ -913,13 +924,6 @@ def _run_ingest(config: Config, args: argparse.Namespace) -> None:
     derived identifier. --identifier names one file instead, so its
     identifier and its local path can differ.
     """
-    if args.checksum:
-        args.checksum = args.checksum.lower()
-        if not re.fullmatch(r"[a-f0-9]{64}", args.checksum):
-            raise TapestClientError(
-                f"Invalid sha256 checksum format '{args.checksum}'. "
-                f"Use 64 hex digits."
-            )
     if args.identifier is not None:
         _ingest_named_file(config, args)
         return

@@ -252,54 +252,39 @@ def test_ingest_with_identifier_calls_library(
 
 
 @pytest.mark.parametrize(
-    "checksum,error",
+    "raw,expected",
     (
-        (64*"a", False),
-        (32*"a" + 32*"A", False),
-        (63*"a", True),
-        (32*"1f", False),
-        (64*"g", True),
-        (64*"a" + "\n", True),
+        (64*"a", 64*"a"),
+        (32*"a" + 32*"A", 64*"a"),
+        (32*"1f", 32*"1f"),
+        (63*"a", None),
+        (64*"g", None),
+        (64*"a" + "\n", None),
     )
 )
-def test_ingest_with_checksum(
-    checksum, error, tmp_path, config_fx, cli_fx, capsys
-):
-    """--checksum gives the identifier of one file."""
-    path = tmp_path / "f.dat"
-    path.write_bytes(b"x")
-    cli_fx("ingest_file", return_value={"identifier": "/id", "size": 100})
-    args = SimpleNamespace(
-        paths=[str(path)],
-        identifier="/id",
-        prefix=None,
-        checksum=checksum,
-        skip=False,
-        force=False,
-        client_metadata=None,
-    )
-    if error:
-        with pytest.raises(TapestClientError, match="Invalid sha256"):
-            _run_ingest(config_fx(), args)
+def test_ingest_parses_checksum(raw, expected, capsys):
+    """--checksum is 64 hex digits, given to the command in lower case."""
+    argv = ["ingest", "a.dat", "--checksum", raw]
+    if expected is None:
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(argv)
+        assert f"{raw!r} is not a sha256" in capsys.readouterr().err
     else:
-        _run_ingest(config_fx(), args)
-        assert _ingested(cli_fx) == [("/id", str(path))]
-        assert json.loads(capsys.readouterr().out)["identifier"] == "/id"
+        assert build_parser().parse_args(argv).checksum == expected
 
 
-def test_ingest_path_checksum_is_checked_and_lowercased(
-    tmp_path, config_fx, cli_fx
-):
-    """--checksum with a plain PATH gets the same checks as --identifier."""
+@pytest.mark.parametrize("identifier", [None, "/id"])
+def test_ingest_passes_checksum(identifier, tmp_path, config_fx, cli_fx):
+    """--checksum goes to ingest_file with a plain PATH and with
+    --identifier."""
     path = tmp_path / "f.dat"
     path.write_bytes(b"x")
     cli_fx("ingest_file", return_value={})
-    with pytest.raises(TapestClientError, match="Invalid sha256"):
-        _run_ingest(
-            config_fx(), _ingest_args(paths=[str(path)], checksum="xyz")
-        )
     _run_ingest(
-        config_fx(), _ingest_args(paths=[str(path)], checksum=64 * "A")
+        config_fx(),
+        _ingest_args(
+            paths=[str(path)], identifier=identifier, checksum=64 * "a"
+        ),
     )
     kwargs = [kw for _, kw in cli_fx.calls["ingest_file"]]
     assert kwargs[0]["checksum"] == "sha256:" + 64 * "a"
