@@ -33,14 +33,17 @@ Example config file (``/etc/tapest-client/client.conf``)::
 
     {
         "token": "<token>",
-        "host": "https://tapest-api.csc.fi",
-        "storage_account_name": "ida",
+        "host": "https://tapest.example.com",
+        "storage_account_name": "",
         "max_retry_attempts": 10,
         "default_sleep_duration": 120,
         "extract_timeout": 7200,
         "cleanup_on_fail": false,
         "verify_ssl": true,
-        "ca_cert_path": ""
+        "ca_cert_path": "",
+        "tus_chunk_size": "16 MiB",
+        "partfile_suffix": ".tapest-client-partfile",
+        "tus_creation_with_upload_max_size": "1 GiB"
     }
 
 Usage::

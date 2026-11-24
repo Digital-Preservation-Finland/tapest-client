@@ -33,6 +33,11 @@
 #     config.cleanup_on_fail          # optional (default: False)
 #     config.verify_ssl               # optional (default: True)
 #     config.ca_cert_path             # optional (default: "")
+#     config.tus_chunk_size           # optional (default: "16 MiB")
+#     config.partfile_suffix          # optional
+#                                     #   (default: ".tapest-client-partfile")
+#     config.tus_creation_with_upload_max_size
+#                                     # optional (default: "1 GiB")
 #
 # Dict-style access (config["key"]) is also supported via Config.
 #

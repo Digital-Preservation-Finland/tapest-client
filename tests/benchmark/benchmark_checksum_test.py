@@ -4,8 +4,8 @@ Usage:
     pip install pytest-benchmark
     pytest --run-slow --benchmark-enable
 
-    To benchmark on a specific directory (e.g. GlusterFS):
-    BENCHMARK_DIR=/mnt/cache_vol/tapest pytest --run-slow --benchmark-enable
+    To benchmark on a specific directory (e.g. a cache volume):
+    BENCHMARK_DIR=/mnt/storage/cache_vol01 pytest --run-slow --benchmark-enable
 """
 
 import hashlib

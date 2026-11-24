@@ -3,8 +3,7 @@
 TapeSt API command-line tool and Python library for interacting with
 the TapeSt API service.
 
-Used by `tapest-api` and `tapest-tape-worker`, and can also be used
-by external clients.
+Used by `tapest-tape-worker` and by the storage clients of TapeSt.
 
 ## Quick start
 
@@ -52,7 +51,6 @@ Config file format (JSON):
 {
   "token": "<token>",
   "host": "https://tapest.example.com",
-  "storage_account_name": "ida",
   "verify_ssl": true
 }
 ```
@@ -70,14 +68,16 @@ Config file format (JSON):
 | `cleanup_on_fail`        | bool   | `false` | Remove local files on failed operations.                                                                               |
 | `verify_ssl`             | bool   | `true`  | Verify the SSL certificate of the host. Do *not* change this except for testing purposes.                              |
 | `ca_cert_path`           | string | `""`    | Path to a CA certificate bundle (PEM). When set, overrides the default certifi bundle. Leave empty to use the default. |
+| `tus_chunk_size`         | string | `"16 MiB"` | Size of one chunk of a chunked TUS upload.                                                                          |
+| `tus_creation_with_upload_max_size` | string | `"1 GiB"` | Largest file sent as one TUS creation-with-upload POST. A larger file is sent in chunks.                    |
+| `partfile_suffix`        | string | `".tapest-client-partfile"` | Suffix of the partial file of a download. See [Extract](#extract-download).                       |
 
 ## File identifiers
 
-`FILE_ID` values are sent to the API as-is. The API normalizes them
-to UTF-8 NFC on receive, so the stored identifier returned by the API
-may differ from the value passed in (for example, an identifier
-containing NFD `a` + combining diaeresis is returned as NFC
-`a-umlaut`).
+The client sends an identifier as a path with one leading slash (`a//b/./c`
+becomes `/a/b/c`). The API stores identifiers in UTF-8 NFC, so the identifier
+in a response can differ from the one you sent (NFD `a` + combining diaeresis
+comes back as NFC `ä`).
 
 ## Command-line usage
 
@@ -85,19 +85,16 @@ For per-command help, use `tapest-client <command> --help`.
 
 ### Global options
 
-| Flag        | Description                    |
-|-------------|--------------------------------|
-| `--verbose` | Verbose output                 |
-| `--debug`   | Debug output (implies verbose) |
-| `--config`  | Configuration file             |
-| `--host`    | API host URL                   |
+| Flag              | Description                                       |
+|-------------------|---------------------------------------------------|
+| `-v`, `--verbose` | Verbose output                                    |
+| `--debug`         | Debug output (implies verbose)                    |
+| `--config`        | Configuration file                                |
+| `--host`          | API host URL                                      |
+| `--ca-cert PATH`  | CA certificate bundle (PEM) for SSL verification  |
 
-Uploads use the TUS protocol. A file that fits in one request goes as a single
-TUS creation-with-upload POST. A larger file goes in chunks. The field
-`tus_creation_with_upload_max_size` in the configuration file gives the largest
-file that goes as one POST; the default is `1 GiB`. The chunked upload uses the
-chunk size of `tus_chunk_size`; the default is `16 MiB`. A large chunk can give
-more speed on a fast network.
+Uploads use the TUS protocol: one POST up to
+`tus_creation_with_upload_max_size`, chunks of `tus_chunk_size` above it.
 
 ### Ingest (upload)
 
@@ -139,6 +136,12 @@ default, extract waits for these files. It stops when no file arrives in
 extract takes only the files that are in the cache now and exits with code 0.
 Run the command again later to get the other files.
 
+A download is written to `<DEST><partfile_suffix>` first, and renamed to
+`DEST` after the size and the checksum match the metadata. When an interrupted
+download left a partial file, the next extract continues from the end of the
+partial file with a range request (206). With `cleanup_on_fail`, a size or
+checksum mismatch removes the partial file.
+
 Examples:
 
 ```
@@ -172,25 +175,18 @@ tapest-client query-metadata [FILE_ID] [options]
 | `--errors`     | Files with errors only                           |
 | `--order`      | Order by `identifier` (default) or `ingested`    |
 | `--desc`       | Sort descending (use with `--order`)             |
+| `--format`     | `json` (default) or `table` (copies of every file) |
 
-`--regex` matches file identifiers against a regular expression (MongoDB
-`$regex` / PCRE-ish syntax), complementary to `--prefix`. Patterns are applied
-**unanchored** — use `^`/`$` to anchor. Matching is always scoped to your own
-account; a pattern can never reach another account's files. Quote patterns to
-keep the shell from expanding metacharacters.
+`--regex` is a MongoDB `$regex` pattern, unanchored (use `^` and `$` to
+anchor). It matches only the files of your own account. Quote the pattern for
+the shell.
 
-`--parent PATH` lists a single directory level under PATH (like `ls`) instead
-of the full recursive subtree (like `ls -R`). The returned `metadata` holds the
-files lying directly in the directory, and the immediate child directories are
-reported separately as `commonPrefixes` - each ending in `/`, ready to feed back
-as the next `--parent` for interactive browsing. An empty path or `/` lists the
-root, and a trailing slash is optional.
+`--parent PATH` lists one directory level (like `ls`, not `ls -R`): the files
+of the directory in `metadata`, the subdirectories in `commonPrefixes`, ending in
+`/`. An empty path or `/` lists the root.
 
-A response holds at most 1000 files. `--limit` sets the page size (a larger
-value is capped at 1000). When more files match, the response carries a
-`nextPageToken` token; pass it back with `--page-token` to read the next page.
-Sorting is by `--order` (`identifier` default, or `ingested`), ascending unless
-`--desc`.
+A page holds at most 1000 files. When more files match, pass the
+`nextPageToken` of the response to `--page-token`.
 
 Examples:
 
@@ -266,7 +262,7 @@ metadata = extract_file(config, "/path/to/file", "/local/path")
 from tapest_client import Config, extract_file
 
 config = Config(
-    host="https://tapest-api.csc.fi",
+    host="https://tapest.example.com",
     token="<token>",
 )
 
@@ -306,23 +302,23 @@ pytest
 
 ### Benchmarks
 
-SHA-256 buffer size benchmark using pytest-benchmark. `--run-slow` is
-required; without it the benchmarks are skipped and the run reports
-success having measured nothing:
+SHA-256 buffer size benchmark (pytest-benchmark). Without `--run-slow` the
+benchmarks are skipped:
 
 ```
 pytest tests/benchmark --run-slow --benchmark-enable -v
 ```
 
-To benchmark on a specific directory (e.g. GlusterFS):
+To benchmark on a specific directory (e.g. a cache volume):
 
 ```
-BENCHMARK_DIR=/mnt/cache_vol/tapest pytest tests/benchmark --run-slow --benchmark-enable -v
+BENCHMARK_DIR=/mnt/storage/cache_vol01 pytest tests/benchmark --run-slow --benchmark-enable -v
 ```
 
 ## Releasing
 
-Tag the repository with the version matching `setup.cfg`:
+The version comes from the git tag (setuptools_scm). Add the version to
+`CHANGELOG.md`, then tag the repository:
 
 ```
 git tag -a v<major>.<minor>.<patch> -m 'Version <major>.<minor>.<patch>'
