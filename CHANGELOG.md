@@ -5,7 +5,7 @@ All notable changes to this project are in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.0.15 - 2026-11-27
 
 ### Added
 - `ingest_file` takes `client_metadata`, a JSON object that the service stores
