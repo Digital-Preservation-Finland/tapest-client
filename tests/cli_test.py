@@ -137,7 +137,7 @@ def test_ingest_parses_all_options():
     ],
 )
 def test_verbosity_before_and_after_the_command(argv, verbose, debug):
-    """-v and --debug work before and after the command."""
+    """-v and --debug are accepted before and after the command."""
     args = build_parser().parse_args(argv)
     assert args.verbose is verbose
     assert args.debug is debug
@@ -152,7 +152,8 @@ def test_verbosity_before_and_after_the_command(argv, verbose, debug):
     ],
 )
 def test_global_options_before_and_after_the_command(argv):
-    """--config, --host and --ca-cert work before and after the command."""
+    """--config, --host and --ca-cert are accepted before and after the
+    command."""
     args = build_parser().parse_args(argv)
     assert args.config == "/c"
     assert args.host == "h"
@@ -715,19 +716,52 @@ def test_ingest_mixed(tmp_path, monkeypatch, config_fx, cli_fx):
 
 
 def test_ingest_with_prefix(tmp_path, monkeypatch, config_fx, cli_fx):
-    """--prefix is prepended to every derived identifier."""
+    """With --prefix, the identifier is the prefix and the file name for a
+    file path, and the prefix and the path inside the directory for a
+    directory path."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "a.dat").write_bytes(b"a")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.dat").write_bytes(b"a")
     d = tmp_path / "dir1"
-    d.mkdir()
+    (d / "2024").mkdir(parents=True)
     (d / "b.dat").write_bytes(b"b")
+    (d / "2024" / "c.dat").write_bytes(b"c")
     cli_fx("ingest_file", return_value={})
-    args = _ingest_args(paths=["a.dat", "dir1"], prefix="acme/2024")
+    args = _ingest_args(paths=["sub/a.dat", "dir1"], prefix="acme")
     _run_ingest(config_fx(), args)
     assert _ingested(cli_fx) == [
-        ("/acme/2024/a.dat", "a.dat"),
-        ("/acme/2024/dir1/b.dat", "dir1/b.dat"),
+        ("/acme/a.dat", "sub/a.dat"),
+        ("/acme/2024/c.dat", "dir1/2024/c.dat"),
+        ("/acme/b.dat", "dir1/b.dat"),
     ]
+
+
+def test_ingest_with_prefix_absolute_path(tmp_path, config_fx, cli_fx):
+    """With --prefix, the identifier of a file in an absolute directory
+    path is the prefix and the path of the file inside the directory."""
+    d = tmp_path / "data" / "assets"
+    (d / "2026").mkdir(parents=True)
+    (d / "2026" / "x.ts").write_bytes(b"x")
+    cli_fx("ingest_file", return_value={})
+    args = _ingest_args(paths=[str(d) + "/"], prefix="/archived")
+    _run_ingest(config_fx(), args)
+    assert _ingested(cli_fx) == [
+        ("/archived/2026/x.ts", str(d / "2026" / "x.ts")),
+    ]
+
+
+def test_ingest_without_prefix_keeps_the_path(
+    tmp_path, monkeypatch, config_fx, cli_fx
+):
+    """Without --prefix the identifier is the path as given."""
+    monkeypatch.chdir(tmp_path)
+    d = tmp_path / "dir1" / "2024"
+    d.mkdir(parents=True)
+    (d / "c.dat").write_bytes(b"c")
+    cli_fx("ingest_file", return_value={})
+    args = _ingest_args(paths=["dir1"])
+    _run_ingest(config_fx(), args)
+    assert _ingested(cli_fx) == [("/dir1/2024/c.dat", "dir1/2024/c.dat")]
 
 
 def test_ingest_missing_path(tmp_path, config_fx):

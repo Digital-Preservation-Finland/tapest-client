@@ -27,8 +27,8 @@ Usage::
 
     tapest-client COMMAND [options] [args]
 
-The global options -v, --debug, --config, --host and --ca-cert go before
-or after the command.
+The global options -v, --debug, --config, --host and --ca-cert are
+accepted before and after the command.
 
 Commands::
 
@@ -141,7 +141,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument(
         "--prefix",
         default=None,
-        help="prepend this prefix to every derived identifier",
+        help="identifier prefix; the identifier is the prefix and the path "
+        "of the file inside a directory PATH, or the prefix and the name of "
+        "a file PATH",
     )
     sub.add_argument(
         "--skip",
@@ -294,7 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.set_defaults(func=_run_write_config, needs_config=False)
 
-    # The global options also after the command.
+    # The global options are accepted after the command too.
     for sub in subparsers.choices.values():
         _add_global_options(sub, after_command=True)
 
@@ -306,8 +308,9 @@ def _add_global_options(
 ) -> None:
     """Add the global options to the main parser or to a subcommand.
 
-    On a subcommand the defaults are SUPPRESS, so an option given before
-    the command keeps its value when the subcommand does not repeat it.
+    On a subcommand the defaults are SUPPRESS: argparse sets the value of
+    an option after the command only, and the value of the same option
+    before the command stays.
     """
     flag = argparse.SUPPRESS if after_command else False
     value = argparse.SUPPRESS if after_command else None
@@ -907,31 +910,37 @@ def _ingest_named_file(config: Config, args: argparse.Namespace) -> None:
 
 
 def _collect_ingest_files(
-    paths: list[str], prefix: str
+    paths: list[str], prefix: str | None
 ) -> list[tuple[str, str]]:
-    """Pair each identifier with its local pathname.
+    """Pair every identifier with the local pathname of the file.
 
     A file path gives one pair, a directory path is walked recursively.
+    Without a prefix, the identifier is the path as given. With a prefix,
+    the identifier is the prefix and the name of a file path, or the prefix
+    and the path of a file inside a directory path. With
+    ``--prefix /archived /data/assets/``, the identifier of
+    ``/data/assets/2026/x.ts`` is ``/archived/2026/x.ts``.
 
     :raises TapestClientError: If a path does not exist.
     """
     files: list[tuple[str, str]] = []
     for cli_path in paths:
         path = Path(cli_path)
-        base = path.as_posix()
+        if prefix is None:
+            base = path.as_posix()
+        elif path.is_file():
+            base = f"{prefix}/{path.name}"
+        else:
+            base = prefix
         # Identifiers are built by naive join and canonicalized centrally,
         # so '.', '..', '//' and stray slashes all collapse to '/<relpath>'.
         if path.is_file():
-            files.append(
-                (normalize_identifier(f"{prefix}/{base}"), str(path))
-            )
+            files.append((normalize_identifier(base), str(path)))
         elif path.is_dir():
             for sub in sorted(path.rglob("*")):
                 if sub.is_file():
                     rel = sub.relative_to(path).as_posix()
-                    identifier = normalize_identifier(
-                        f"{prefix}/{base}/{rel}"
-                    )
+                    identifier = normalize_identifier(f"{base}/{rel}")
                     files.append((identifier, str(sub)))
         else:
             raise TapestClientError(f"Path does not exist: {cli_path}")
@@ -941,17 +950,18 @@ def _collect_ingest_files(
 def _run_ingest(config: Config, args: argparse.Namespace) -> None:
     """Ingest files and directory trees.
 
-    Each identifier is built from the path as given: a file path gives one
-    identifier, a directory path is walked recursively and each file below
-    it keeps its location in the tree. --prefix is prepended to every
-    derived identifier. --identifier names one file instead, so its
-    identifier and its local path can differ.
+    The client walks a directory path recursively. Without --prefix, the
+    identifier of a file is the path as given. With --prefix, the
+    identifier is the prefix and the path of the file inside a directory
+    path, or the prefix and the name of a file path. --identifier names one
+    file instead, so the identifier and the local path of the file can
+    differ.
     """
     if args.identifier is not None:
         _ingest_named_file(config, args)
         return
 
-    files = _collect_ingest_files(args.paths, args.prefix or "")
+    files = _collect_ingest_files(args.paths, args.prefix)
     if len(files) > 1 and args.checksum is not None:
         raise TapestClientError(
             f"--checksum is supported only with one path. "

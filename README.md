@@ -93,9 +93,9 @@ For per-command help, use `tapest-client <command> --help`.
 | `--host`              | API host URL                                      |
 | `--ca-cert PATH`      | CA certificate bundle (PEM) for SSL verification  |
 
-The global options go before or after the command:
+The global options are accepted before and after the command:
 `tapest-client -v --config c.conf ingest file.dat` and
-`tapest-client ingest file.dat -v --config c.conf` are the same.
+`tapest-client ingest file.dat -v --config c.conf` are the same command.
 
 Uploads use the TUS protocol: one POST up to
 `tus_creation_with_upload_max_size`, chunks of `tus_chunk_size` above it.
@@ -103,18 +103,40 @@ Uploads use the TUS protocol: one POST up to
 ### Ingest (upload)
 
 ```
-tapest-client ingest PATH [PATH ...] [--identifier ID] [--prefix PFX] [--skip]
-                     [--client-metadata JSON]
+tapest-client ingest PATH [PATH ...] [--identifier ID] [--checksum SHA256]
+                     [--prefix PFX] [--skip] [--client-metadata JSON]
 ```
 
-`ingest` accepts any mix of file paths and directory paths. Each file's
-identifier is derived from the path as given; directories are walked
-recursively and each contained file's identifier extends the directory
-path with its relative location. `--prefix` is prepended to every derived
-identifier.
+`ingest` accepts any mix of file paths and directory paths. Directories are
+walked recursively.
+
+Without `--prefix`, the identifier of a file is the path of the file as given
+on the command line:
+
+```
+tapest-client ingest data/assets/
+# data/assets/2026/x.ts  ->  /data/assets/2026/x.ts
+```
+
+With `--prefix`, the identifier of a file in a directory is the prefix and the
+path of the file inside the directory. For a file path, the identifier is the
+prefix and the file name. A relative and an absolute path of the same
+directory result in the same identifiers:
+
+```
+tapest-client ingest --prefix /archived /data/assets/
+# /data/assets/2026/x.ts  ->  /archived/2026/x.ts
+tapest-client ingest --prefix /archived /data/assets/2026/x.ts
+# /data/assets/2026/x.ts  ->  /archived/x.ts
+```
 
 `--identifier` gives the identifier of one file, thus the identifier and
 the local path can be different. It accepts exactly one PATH.
+
+`--checksum` is the SHA-256 of one file, 64 hex digits, and is accepted with
+exactly one PATH. The service computes the SHA-256 of the upload and refuses
+the file when the two checksums differ. Without `--checksum`, the client
+computes the SHA-256 of the file.
 
 `--client-metadata` gives a JSON object. The service stores this object with
 each new file of the run, in the field `client_metadata`. Use it, for example,
@@ -138,8 +160,9 @@ Examples:
 
 ```
 tapest-client ingest 2024/q1/*.dat 2024/q2/*.dat
-tapest-client ingest --prefix acme some_dir extra-file.dat --skip
+tapest-client ingest --prefix /acme some_dir extra-file.dat --skip
 tapest-client ingest --identifier /path/to/identifier /local/file.dat
+tapest-client ingest --identifier /path/to/identifier --checksum "$(sha256sum file.dat | cut -d' ' -f1)" file.dat
 tapest-client ingest --client-metadata '{"sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709"}' file.dat
 ```
 
