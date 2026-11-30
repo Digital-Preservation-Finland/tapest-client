@@ -122,10 +122,17 @@ to store more checksums. Its JSON must be at most 4096 bytes as UTF-8, without
 `NaN` or `Infinity`, and no key at any depth starts with `$`.
 
 The service stores the object at ingest, and a later ingest does not change
-it. If the file is stored already (a file that `--skip` skips, an
-identical file, or an upload that continues an interrupted upload), the
-stored `client_metadata` stays, also when it is different from the object.
-The client does not compare them.
+it. If the file is stored already (a file that `--skip` skips, or an
+identical file), the stored `client_metadata` stays, also when the object of
+the ingest differs.
+
+The client continues an interrupted ingest at the next attempt: the client
+keeps the upload URL and sends the rest of the file. The service keeps the
+checksum and the `client_metadata` of the first attempt. When the next
+attempt has a different checksum or `client_metadata`, the client stops with
+an error. To continue the upload, ingest with the values of the first
+attempt. To send new values, delete the identifier with `tapest-client
+delete` and ingest the file again.
 
 Examples:
 

@@ -673,6 +673,89 @@ def test_tus_failure_that_is_not_a_conflict_is_left_as_it_is(
         )
 
 
+def _interrupted_upload(config, mock, path, **values):
+    """Start an upload of ``path`` with a failing chunk, so that the stored
+    upload URL and values stay, as after an interrupted ingest."""
+    mock.patch(re.compile(f"^{config.host}/tus"), text="", status_code=500)
+    size, metadata = client._ingest_metadata("/big.dat", str(path), **values)
+    with pytest.raises(TusCommunicationError):
+        client._tus_upload(
+            config=config, identifier="/big.dat", path=str(path), size=size,
+            metadata=metadata, account_name=None, chunk_size="16 B",
+        )
+    return size
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [
+        ({}, {"checksum": "0" * 64}, "checksum"),
+        (
+            {"client_metadata": {"sha1": "a"}},
+            {"client_metadata": {"sha1": "b"}},
+            "client metadata",
+        ),
+    ],
+)
+def test_continue_with_other_values_is_refused(
+    tmp_path, config_fx, mock_tus_endpoints, first, second, name
+):
+    """The client refuses to continue an upload with a different checksum
+    or client metadata: the server keeps the values of the first
+    attempt."""
+    config = config_fx()
+    path = tmp_path / "big.dat"
+    path.write_bytes(b"x" * 64)
+    size = _interrupted_upload(config, mock_tus_endpoints, path, **first)
+    _, metadata = client._ingest_metadata(
+        "/big.dat", str(path), **{**first, **second}
+    )
+    with pytest.raises(TapestClientError) as error:
+        client._tus_upload(
+            config=config, identifier="/big.dat", path=str(path), size=size,
+            metadata=metadata, account_name=None, chunk_size="16 B",
+        )
+    assert str(error.value) == (
+        f"The interrupted upload of /big.dat has a different {name}. To "
+        f"continue the upload, ingest with the {name} of the first attempt, "
+        "or delete /big.dat and ingest the file again."
+    )
+    assert _tus_storage_path("/big.dat").exists()
+
+
+def test_continue_with_the_same_values(
+    tmp_path, config_fx, mock_tus_endpoints
+):
+    """With the values of the first attempt, the client continues the
+    upload."""
+    config = config_fx()
+    path = tmp_path / "big.dat"
+    path.write_bytes(b"x" * 64)
+    values = {"client_metadata": {"sha1": "a"}}
+    size = _interrupted_upload(config, mock_tus_endpoints, path, **values)
+    _, metadata = client._ingest_metadata("/big.dat", str(path), **values)
+    # The chunk fails again: the client reached the upload of the chunk.
+    with pytest.raises(TusCommunicationError):
+        client._tus_upload(
+            config=config, identifier="/big.dat", path=str(path), size=size,
+            metadata=metadata, account_name=None, chunk_size="16 B",
+        )
+
+
+def test_delete_removes_the_resume_state(config_fx, requests_fx):
+    """After tapest-client delete, the next ingest of the identifier
+    starts a new upload."""
+    state = _tus_storage_path("/pkg/file.dat")
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("{}")
+    values = state.with_name(state.name + ".values.json")
+    values.write_text("{}")
+    requests_fx.responses["delete"] = mock_response(204)
+    delete_file(config_fx(), "/pkg/file.dat")
+    assert not state.exists()
+    assert not values.exists()
+
+
 # === TUS resume-state files ===
 
 

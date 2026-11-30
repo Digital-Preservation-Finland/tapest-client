@@ -320,6 +320,51 @@ def _tus_storage_path(identifier: str) -> Path:
     return user_state_path("tapest-client") / "tus_storage.d" / digest
 
 
+# The service keeps the values of these Upload-Metadata keys from the first
+# attempt of an upload.
+_RESUME_VALUES = {
+    "X-TAPEST-Checksum": "checksum",
+    "X-TAPEST-Client-Metadata": "client metadata",
+}
+
+
+def _tus_values_path(storage_path: Path) -> Path:
+    """Return the path of the file with the values of a started upload."""
+    return storage_path.with_name(storage_path.name + ".values.json")
+
+
+def _check_resumed_values(
+    values_path: Path, metadata: dict, identifier: str
+) -> None:
+    """Refuse to continue an upload with values that differ from the first
+    attempt.
+
+    The server keeps the checksum and the client metadata of the first
+    attempt, so a continued upload gets the values of the first attempt.
+
+    :raises TapestClientError: If a value differs from the first attempt.
+    """
+    try:
+        started = json.loads(values_path.read_text())
+    except FileNotFoundError:
+        return
+    for key, name in _RESUME_VALUES.items():
+        if started.get(key) != metadata.get(key):
+            raise TapestClientError(
+                f"The interrupted upload of {identifier} has a different "
+                f"{name}. To continue the upload, ingest with the {name} "
+                f"of the first attempt, or delete {identifier} and ingest "
+                "the file again."
+            )
+
+
+def _remove_resume_state(identifier: str) -> None:
+    """Remove the stored upload URL and the stored values of an upload."""
+    storage_path = _tus_storage_path(identifier)
+    storage_path.unlink(missing_ok=True)
+    _tus_values_path(storage_path).unlink(missing_ok=True)
+
+
 def _conflict_error_document(error: TusCommunicationError) -> dict | None:
     """Return the JSON error document of a failure, or None if it had none."""
     if not isinstance(error.response_content, (bytes, str)):
@@ -395,6 +440,7 @@ def _tus_upload(
     for key, value in headers.items():
         tus_client_obj.headers[key] = value
     storage_path = _tus_storage_path(metadata["filename"])
+    values_path = _tus_values_path(storage_path)
     # Platformdirs 2.5.4 version does not support "ensure_exists"
     # so this is a workaround for it.
     storage_path.parent.mkdir(parents=True, exist_ok=True)
@@ -407,15 +453,22 @@ def _tus_upload(
         url_storage=storage,
         verify_tls_cert=_verify_param(config),
     )
+    # tuspy sets uploader.url only for a stored upload that is still open on
+    # the server: the client continues that upload.
+    if uploader.url:
+        _check_resumed_values(values_path, metadata, identifier)
+    values_path.write_text(
+        json.dumps({key: metadata.get(key) for key in _RESUME_VALUES})
+    )
     try:
         uploader.upload()
     except TusCommunicationError as error:
         if error.status_code == 409 and not _is_offset_refusal(error):
             # The conflict ends this upload. A kept URL would resume it as
             # complete on the next run and skip the finalize.
-            storage_path.unlink(missing_ok=True)
+            _remove_resume_state(metadata["filename"])
         _raise_for_upload_error(error=error, identifier=identifier)
-    storage_path.unlink(missing_ok=True)
+    _remove_resume_state(metadata["filename"])
     return _closing_metadata(config, identifier, file_id, account_name)
 
 
@@ -895,6 +948,9 @@ def delete_file(
     verify_ssl = _verify_param(config)
     response = requests.delete(url, headers=headers, verify=verify_ssl)
     if response.status_code == 204:
+        if identifier:
+            # The next ingest of the identifier is a new upload.
+            _remove_resume_state(normalize_identifier(identifier))
         return None
     raise TapestClientError(
         f"Failed to delete file {identifier or file_id}: "
