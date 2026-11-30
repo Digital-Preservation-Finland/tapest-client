@@ -5,6 +5,24 @@ All notable changes to this project are in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.0.16 - 2026-11-30
+
+### Changed
+- **Breaking:** `ingest --prefix` gives the prefix and the path of the file
+  inside the given directory, or the prefix and the name of a file path.
+  `tapest-client ingest --prefix /archived /data/assets/` gives
+  `/archived/2026/x.ts`, before `/archived/data/assets/2026/x.ts`. Without
+  `--prefix` the identifier is the path as given, as before.
+- **Breaking:** `-V` is removed; the debug output is `--debug`.
+- The global options `-v`, `--debug`, `--config`, `--host` and `--ca-cert` are
+  accepted before and after the command.
+- When an interrupted ingest continues with a different checksum or
+  `client_metadata`, the client stops with an error. `delete` also removes
+  the stored upload URL of the identifier.
+- With several files, `extract` skips a file with a failed checksum
+  verification, extracts the other files, lists the skipped files and exits
+  with code 1.
+
 ## 0.0.15 - 2026-11-27
 
 ### Added
