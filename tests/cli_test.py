@@ -23,6 +23,7 @@ from tapest_client.cli import (
 from tapest_client import (
     FileAlreadyExistsError,
     TapestClientError,
+    VerifyFailedError,
     generate_checksum,
 )
 
@@ -800,6 +801,51 @@ def test_extract_files(tmp_path, config_fx, cli_fx, capsys):
         ((metadata[1], str(tmp_path / "b")), {}),
     ]
     assert len(_jsonl(capsys)) == 2
+
+
+def test_extract_skips_a_file_with_a_failed_verification(
+    tmp_path, config_fx, cli_fx, monkeypatch, capsys, caplog
+):
+    """extract skips a file with a failed checksum verification, extracts
+    the other files, and exits with code 1."""
+    metadata = [{"identifier": i} for i in ("/a", "/b", "/c")]
+    cli_fx("mark_required", return_value=_MARKED)
+    cli_fx("retrieve_metadata", return_value={"metadata": metadata})
+
+    def fake_attempt(config, file_metadata, path):
+        if file_metadata["identifier"] == "/b":
+            raise VerifyFailedError("Failed to extract file /b: Delete it.")
+        return True, 0
+
+    monkeypatch.setattr(
+        "tapest_client.cli.tapest_client.attempt_extract", fake_attempt
+    )
+    with pytest.raises(TapestClientError) as raised:
+        _run_extract(config_fx(), _extract_args(tmp_path))
+    assert str(raised.value) == (
+        "1 file(s) with a failed checksum verification"
+    )
+    assert raised.value.exit_code == 1
+    assert [r["identifier"] for r in _jsonl(capsys)] == ["/a", "/c"]
+    assert "Failed to extract file /b: Delete it." in caplog.text
+
+
+def test_extract_one_file_with_a_failed_verification(
+    tmp_path, config_fx, cli_fx
+):
+    """extract of one file with a failed checksum verification exits with
+    the detail of the service."""
+    cli_fx("retrieve_file_metadata", return_value={"identifier": "/b"})
+    cli_fx(
+        "attempt_extract",
+        return_value=VerifyFailedError("Failed to extract file /b: Delete."),
+    )
+    args = SimpleNamespace(
+        args=["/b", str(tmp_path / "b")], prefix=None, force=False,
+        no_wait=False,
+    )
+    with pytest.raises(TapestClientError, match="/b: Delete."):
+        _run_extract(config_fx(), args)
 
 
 def test_extract_files_reports_unavailable(

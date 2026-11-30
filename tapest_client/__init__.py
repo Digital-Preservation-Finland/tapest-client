@@ -11,6 +11,7 @@ from .config import Config, get_config
 from .client import (
     TapestClientError,
     FileAlreadyExistsError,
+    VerifyFailedError,
     normalize_identifier,
     generate_checksum,
     is_same_file,
@@ -34,6 +35,7 @@ __all__ = [
     "get_config",
     "TapestClientError",
     "FileAlreadyExistsError",
+    "VerifyFailedError",
     "normalize_identifier",
     "generate_checksum",
     "is_same_file",

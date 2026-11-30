@@ -189,6 +189,14 @@ download left a partial file, the next extract continues from the end of the
 partial file with a range request (206). With `cleanup_on_fail`, a size or
 checksum mismatch removes the partial file.
 
+The service refuses an upload when the SHA-256 of the upload differs from
+the checksum of the ingest. A refused file has no tape copy, and the service
+keeps only the record of the file. With several files, `extract` skips a
+refused file, extracts the other files, lists the skipped files at the end
+and exits with code 1. `tapest-client delete` removes the record of a refused
+file. `extract` also skips a file with a failed checksum verification after
+the recall from tape; the administrators handle such a file.
+
 Examples:
 
 ```

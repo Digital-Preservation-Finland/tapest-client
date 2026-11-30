@@ -58,6 +58,7 @@ import requests
 import tapest_client
 from tapest_client import (
     FileAlreadyExistsError,
+    VerifyFailedError,
     TapestClientError,
     normalize_identifier,
 )
@@ -552,9 +553,11 @@ def _extract_to_file(
     path = Path(dest)
     if not _should_extract(file_metadata, path, args.force):
         return
-    _, unavailable = _collect_files(
+    _, unavailable, failed = _collect_files(
         config, [(file_metadata, path)], no_wait=args.no_wait
     )
+    if failed:
+        raise TapestClientError(failed[0])
     if unavailable:
         if args.no_wait:
             logger.warning(
@@ -650,7 +653,7 @@ def _extract_to_directory(
         except FileAlreadyExistsError:
             conflicts.append(str(path))
 
-    extracted_count, unavailable = _collect_files(
+    extracted_count, unavailable, failed = _collect_files(
         config, pending, no_wait=args.no_wait
     )
 
@@ -667,6 +670,12 @@ def _extract_to_directory(
             "with --force to overwrite: %s",
             len(conflicts),
             ", ".join(conflicts),
+        )
+    if failed:
+        logger.warning(
+            "Skipped %d file(s) with a failed checksum verification:\n%s",
+            len(failed),
+            "\n".join(failed),
         )
     if unavailable:
         if not args.no_wait:
@@ -692,6 +701,11 @@ def _extract_to_directory(
             "--force to overwrite",
             exit_code=1,
         )
+    if failed:
+        raise TapestClientError(
+            f"{len(failed)} file(s) with a failed checksum verification",
+            exit_code=1,
+        )
 
 
 def _poll_limit(config: Config, pending: list[tuple[dict, Path]]) -> int:
@@ -703,26 +717,33 @@ def _collect_files(
     config: Config,
     pending: list[tuple[dict, Path]],
     no_wait: bool = False,
-) -> tuple[int, list[str]]:
+) -> tuple[int, list[str], list[str]]:
     """Poll the service for the bytes, taking each file as it is ready.
 
     The files are already marked required by the up-front bulk call. The
     polling gives up when no file arrives in :func:`_poll_limit` seconds.
-    With ``no_wait`` there is only one pass. Return the count extracted and
-    the identifiers that never came.
+    With ``no_wait`` there is only one pass. The client skips a file with a
+    failed checksum verification and extracts the other files. Return the
+    number of extracted files, the identifiers that stayed unavailable, and
+    the errors of the skipped files.
     """
     default_duration = max(1, config.default_sleep_duration)
     limit = _poll_limit(config, pending)
     deadline = time.monotonic() + limit
     extracted_count = 0
+    failed = []
 
     while pending:
         still_pending = []
         sleep_seconds = 0
         for file_metadata, path in pending:
-            ready, retry_after = tapest_client.attempt_extract(
-                config, file_metadata, str(path)
-            )
+            try:
+                ready, retry_after = tapest_client.attempt_extract(
+                    config, file_metadata, str(path)
+                )
+            except VerifyFailedError as error:
+                failed.append(str(error))
+                continue
             if ready:
                 _print_jsonl(file_metadata)
                 extracted_count += 1
@@ -738,7 +759,11 @@ def _collect_files(
             break
         time.sleep(min(sleep_seconds or default_duration, remaining))
 
-    return extracted_count, [fm["identifier"] for fm, _ in pending]
+    return (
+        extracted_count,
+        [fm["identifier"] for fm, _ in pending],
+        failed,
+    )
 
 
 def _run_extract(config: Config, args: argparse.Namespace) -> None:

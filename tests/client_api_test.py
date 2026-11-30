@@ -444,6 +444,35 @@ def test_attempt_extract_ready(tmp_path, config_fx, requests_fx):
     assert dest.read_bytes() == b"hello world"
 
 
+@pytest.mark.parametrize(
+    "error", ["upload_verify_failed", "recache_verify_failed"]
+)
+def test_attempt_extract_verify_failed(
+    tmp_path, config_fx, requests_fx, error
+):
+    """attempt_extract raises VerifyFailedError with the detail of the
+    service for the 409 of a failed checksum verification."""
+    requests_fx.responses["get"] = mock_response(
+        409, json_data={"error": error, "detail": "Delete the file."}
+    )
+    with pytest.raises(client.VerifyFailedError) as raised:
+        attempt_extract(config_fx(), SAMPLE_METADATA, str(tmp_path / "f"))
+    assert str(raised.value) == (
+        f"Failed to extract file {SAMPLE_METADATA['identifier']}: "
+        "Delete the file."
+    )
+
+
+def test_attempt_extract_other_conflict(tmp_path, config_fx, requests_fx):
+    """attempt_extract raises TapestClientError for another 409."""
+    requests_fx.responses["get"] = mock_response(
+        409, json_data={"detail": "x"}, text="x"
+    )
+    with pytest.raises(TapestClientError) as raised:
+        attempt_extract(config_fx(), SAMPLE_METADATA, str(tmp_path / "f"))
+    assert not isinstance(raised.value, client.VerifyFailedError)
+
+
 def test_attempt_extract_not_ready(tmp_path, config_fx, requests_fx):
     """A 202 reports not ready with the server's Retry-After and writes
     nothing, so a caller can mark the file and come back for it."""

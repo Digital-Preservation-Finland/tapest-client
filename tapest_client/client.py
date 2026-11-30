@@ -102,6 +102,12 @@ class FileAlreadyExistsError(TapestClientError, FileExistsError):
     """
 
 
+class VerifyFailedError(TapestClientError):
+    """Raised by attempt_extract for a file with a failed checksum
+    verification of the cache copy. The client extracts the other files of
+    a set."""
+
+
 # === Internal Helpers ===
 
 
@@ -775,6 +781,26 @@ def extract_file(
     )
 
 
+def _raise_for_verify_failure(
+    response: requests.Response, identifier: str
+) -> None:
+    """Raise :class:`VerifyFailedError` for the 409 of a failed checksum
+    verification, with the detail of the service."""
+    if response.status_code != 409:
+        return
+    try:
+        document = response.json()
+    except ValueError:
+        return
+    if document.get("error") in (
+        "upload_verify_failed",
+        "recache_verify_failed",
+    ):
+        raise VerifyFailedError(
+            f"Failed to extract file {identifier}: {document['detail']}"
+        )
+
+
 def attempt_extract(
     config: Config,
     file_metadata: dict,
@@ -831,6 +857,7 @@ def attempt_extract(
         mode = "wb"
     else:
         cleanup_file(config, str(path))
+        _raise_for_verify_failure(response, identifier)
         raise TapestClientError(
             f"Failed to extract file {identifier}: "
             f"{response.status_code} {response.text}"
