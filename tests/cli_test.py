@@ -124,6 +124,58 @@ def test_ingest_parses_all_options():
     assert args.paths == ["/path"]
 
 
+@pytest.mark.parametrize(
+    ("argv", "verbose", "debug"),
+    [
+        (["ingest", "/path"], False, False),
+        (["-v", "ingest", "/path"], True, False),
+        (["ingest", "-v", "/path"], True, False),
+        (["ingest", "/path", "-v"], True, False),
+        (["--debug", "extract", "/id", "/dest"], False, True),
+        (["extract", "/id", "/dest", "--debug"], False, True),
+        (["status", "--verbose"], True, False),
+    ],
+)
+def test_verbosity_before_and_after_the_command(argv, verbose, debug):
+    """-v and --debug work before and after the command."""
+    args = build_parser().parse_args(argv)
+    assert args.verbose is verbose
+    assert args.debug is debug
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--config", "/c", "--host", "h", "--ca-cert", "/ca", "status"],
+        ["status", "--config", "/c", "--host", "h", "--ca-cert", "/ca"],
+        ["--config", "/c", "status", "--host", "h", "--ca-cert", "/ca"],
+    ],
+)
+def test_global_options_before_and_after_the_command(argv):
+    """--config, --host and --ca-cert work before and after the command."""
+    args = build_parser().parse_args(argv)
+    assert args.config == "/c"
+    assert args.host == "h"
+    assert args.ca_cert == "/ca"
+
+
+def test_global_options_default_without_any():
+    """Without global options the defaults stay."""
+    args = build_parser().parse_args(["status"])
+    assert args.config is None
+    assert args.host is None
+    assert args.ca_cert is None
+    assert args.verbose is False
+    assert args.debug is False
+
+
+def test_verbosity_after_the_command_is_exclusive():
+    """-v and --debug together after the command are refused."""
+    with pytest.raises(SystemExit) as exc_info:
+        build_parser().parse_args(["ingest", "-v", "--debug", "/path"])
+    assert exc_info.value.code == 2
+
+
 def test_metadata_query_params():
     """query-metadata parses repeatable and flag options."""
     args = build_parser().parse_args(

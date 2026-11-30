@@ -85,13 +85,17 @@ For per-command help, use `tapest-client <command> --help`.
 
 ### Global options
 
-| Flag              | Description                                       |
-|-------------------|---------------------------------------------------|
-| `-v`, `--verbose` | Verbose output                                    |
-| `--debug`         | Debug output (implies verbose)                    |
-| `--config`        | Configuration file                                |
-| `--host`          | API host URL                                      |
-| `--ca-cert PATH`  | CA certificate bundle (PEM) for SSL verification  |
+| Flag                  | Description                                       |
+|-----------------------|---------------------------------------------------|
+| `-v`, `--verbose`     | Verbose output                                    |
+| `--debug`             | Debug output (implies verbose)                    |
+| `--config`            | Configuration file                                |
+| `--host`              | API host URL                                      |
+| `--ca-cert PATH`      | CA certificate bundle (PEM) for SSL verification  |
+
+The global options go before or after the command:
+`tapest-client -v --config c.conf ingest file.dat` and
+`tapest-client ingest file.dat -v --config c.conf` are the same.
 
 Uploads use the TUS protocol: one POST up to
 `tus_creation_with_upload_max_size`, chunks of `tus_chunk_size` above it.

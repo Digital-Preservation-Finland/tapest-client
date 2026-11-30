@@ -25,7 +25,10 @@
 
 Usage::
 
-    tapest-client [-v | -V] [-c CONFIG] [--host HOST] COMMAND [options] [args]
+    tapest-client COMMAND [options] [args]
+
+The global options -v, --debug, --config, --host and --ca-cert go before
+or after the command.
 
 Commands::
 
@@ -108,25 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    verbosity = parser.add_mutually_exclusive_group()
-    verbosity.add_argument(
-        "-v", "--verbose", action="store_true", help="verbose output"
-    )
-    verbosity.add_argument(
-        "-V",
-        "--debug",
-        action="store_true",
-        help="debug output (implies verbose)",
-    )
-
-    parser.add_argument("--config", default=None, help="configuration file")
-    parser.add_argument("--host", default=None, help="API host URL")
-    parser.add_argument(
-        "--ca-cert",
-        default=None,
-        metavar="PATH",
-        help="CA certificate bundle (PEM) for SSL verification",
-    )
+    _add_global_options(parser, after_command=False)
 
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -309,7 +294,45 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.set_defaults(func=_run_write_config, needs_config=False)
 
+    # The global options also after the command.
+    for sub in subparsers.choices.values():
+        _add_global_options(sub, after_command=True)
+
     return parser
+
+
+def _add_global_options(
+    parser: argparse.ArgumentParser, after_command: bool
+) -> None:
+    """Add the global options to the main parser or to a subcommand.
+
+    On a subcommand the defaults are SUPPRESS, so an option given before
+    the command keeps its value when the subcommand does not repeat it.
+    """
+    flag = argparse.SUPPRESS if after_command else False
+    value = argparse.SUPPRESS if after_command else None
+    verbosity = parser.add_mutually_exclusive_group()
+    verbosity.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=flag,
+        help="verbose output",
+    )
+    verbosity.add_argument(
+        "--debug",
+        action="store_true",
+        default=flag,
+        help="debug output (implies verbose)",
+    )
+    parser.add_argument("--config", default=value, help="configuration file")
+    parser.add_argument("--host", default=value, help="API host URL")
+    parser.add_argument(
+        "--ca-cert",
+        default=value,
+        metavar="PATH",
+        help="CA certificate bundle (PEM) for SSL verification",
+    )
 
 
 # -- Utilities ---------------------------------------------------------------
