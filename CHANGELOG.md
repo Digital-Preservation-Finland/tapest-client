@@ -5,6 +5,14 @@ All notable changes to this project are in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.0.17 - 2026-12-02
+
+### Changed
+- README: the library functions of the commands, the exceptions in place of
+  the exit codes, queries with pages, and the files that already exist.
+- README: `delete` frees the identifier at once; the README said that a used
+  identifier is never free again.
+
 ## 0.0.16 - 2026-11-30
 
 ### Changed
