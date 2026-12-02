@@ -21,14 +21,14 @@ cd tapest-client
 pip install .
 ```
 
-Create a configuration file and fill in your credentials:
+Create a configuration file and write the token and the host into the file:
 
 ```
 tapest-client write-config
 vi ~/.config/tapest-client/client.conf
 ```
 
-Verify it works:
+Check the connection:
 
 ```
 tapest-client status
@@ -57,27 +57,27 @@ Config file format (JSON):
 
 ### Config fields
 
-| Field                    | Type   | Default | Description                                                                                                            |
-|--------------------------|--------|---------|------------------------------------------------------------------------------------------------------------------------|
-| `token`                  | string | `""`    | API token for authentication. Replace with your own token.                                                             |
-| `host`                   | string | `""`    | TapeSt API host URL.                                                                                                   |
-| `storage_account_name`   | string | `""`    | Account name used for storage operations. Only needed for agent accounts; leave empty for storage client accounts.     |
-| `max_retry_attempts`     | int    | `10`    | Maximum number of retry attempts when an ingest or recache upload gets 202.                                            |
-| `default_sleep_duration` | int    | `120`   | Sleep duration (seconds) between retries when the service gives no Retry-After.                                        |
-| `extract_timeout`        | int    | `7200`  | Seconds an extract waits for the next file to come from tape. Each file that arrives starts the wait again.            |
-| `cleanup_on_fail`        | bool   | `false` | Remove local files on failed operations.                                                                               |
-| `verify_ssl`             | bool   | `true`  | Verify the SSL certificate of the host. Do *not* change this except for testing purposes.                              |
-| `ca_cert_path`           | string | `""`    | Path to a CA certificate bundle (PEM). When set, overrides the default certifi bundle. Leave empty to use the default. |
-| `tus_chunk_size`         | string | `"16 MiB"` | Size of one chunk of a chunked TUS upload.                                                                          |
-| `tus_creation_with_upload_max_size` | string | `"1 GiB"` | Largest file sent as one TUS creation-with-upload POST. A larger file is sent in chunks.                    |
-| `partfile_suffix`        | string | `".tapest-client-partfile"` | Suffix of the partial file of a download. See [Extract](#extract-download).                       |
+| Field                               | Type   | Default                     | Description                                                                                                            |
+|-------------------------------------|--------|-----------------------------|------------------------------------------------------------------------------------------------------------------------|
+| `token`                             | string | `""`                        | API token for authentication.                                                                                          |
+| `host`                              | string | `""`                        | TapeSt API host URL.                                                                                                   |
+| `storage_account_name`              | string | `""`                        | Account name used for storage operations. Only needed for agent accounts; leave empty for storage client accounts.     |
+| `max_retry_attempts`                | int    | `10`                        | Maximum number of retry attempts when an ingest or recache upload gets 202.                                            |
+| `default_sleep_duration`            | int    | `120`                       | Sleep duration (seconds) between retries when the service gives no Retry-After.                                        |
+| `extract_timeout`                   | int    | `7200`                      | Seconds an extract waits for the next file to come from tape. A file that arrives starts the wait again.               |
+| `cleanup_on_fail`                   | bool   | `false`                     | Remove local files on failed operations.                                                                               |
+| `verify_ssl`                        | bool   | `true`                      | Verify the SSL certificate of the host. Do *not* change this except for testing purposes.                              |
+| `ca_cert_path`                      | string | `""`                        | Path to a CA certificate bundle (PEM). When set, overrides the default certifi bundle. Leave empty to use the default. |
+| `tus_chunk_size`                    | string | `"16 MiB"`                  | Size of one chunk of a chunked TUS upload.                                                                             |
+| `tus_creation_with_upload_max_size` | string | `"1 GiB"`                   | Largest file sent as one TUS creation-with-upload POST. A larger file is sent in chunks.                               |
+| `partfile_suffix`                   | string | `".tapest-client-partfile"` | Suffix of the partial file of a download. See [Extract](#extract-download).                                            |
 
 ## File identifiers
 
 The client sends an identifier as a path with one leading slash (`a//b/./c`
 becomes `/a/b/c`). The API stores identifiers in UTF-8 NFC, so the identifier
-in a response can differ from the one you sent (NFD `a` + combining diaeresis
-comes back as NFC `ä`).
+in a response can differ from the identifier sent (NFD `a` + combining
+diaeresis comes back as NFC `ä`).
 
 ## Command-line usage
 
@@ -85,20 +85,20 @@ For per-command help, use `tapest-client <command> --help`.
 
 ### Global options
 
-| Flag                  | Description                                       |
-|-----------------------|---------------------------------------------------|
-| `-v`, `--verbose`     | Verbose output                                    |
-| `--debug`             | Debug output (implies verbose)                    |
-| `--config`            | Configuration file                                |
-| `--host`              | API host URL                                      |
-| `--ca-cert PATH`      | CA certificate bundle (PEM) for SSL verification  |
+| Flag              | Description                                      |
+|-------------------|--------------------------------------------------|
+| `-v`, `--verbose` | Verbose output                                   |
+| `--debug`         | Debug output (implies verbose)                   |
+| `--config`        | Configuration file                               |
+| `--host`          | API host URL                                     |
+| `--ca-cert PATH`  | CA certificate bundle (PEM) for SSL verification |
 
 The global options are accepted before and after the command:
 `tapest-client -v --config c.conf ingest file.dat` and
 `tapest-client ingest file.dat -v --config c.conf` are the same command.
 
 Uploads use the TUS protocol: one POST up to
-`tus_creation_with_upload_max_size`, chunks of `tus_chunk_size` above it.
+`tus_creation_with_upload_max_size`, chunks of `tus_chunk_size` above that size.
 
 ### Ingest (upload)
 
@@ -130,23 +130,19 @@ tapest-client ingest --prefix /archived /data/assets/2026/x.ts
 # /data/assets/2026/x.ts  ->  /archived/x.ts
 ```
 
-`--identifier` gives the identifier of one file, thus the identifier and
-the local path can be different. It accepts exactly one PATH.
+`--identifier` gives the identifier of one file, independent of the local
+path, and is accepted with exactly one PATH.
 
 `--checksum` is the SHA-256 of one file, 64 hex digits, and is accepted with
 exactly one PATH. The service computes the SHA-256 of the upload and refuses
 the file when the two checksums differ. Without `--checksum`, the client
 computes the SHA-256 of the file.
 
-`--client-metadata` gives a JSON object. The service stores this object with
-each new file of the run, in the field `client_metadata`. Use it, for example,
-to store more checksums. Its JSON must be at most 4096 bytes as UTF-8, without
-`NaN` or `Infinity`, and no key at any depth starts with `$`.
-
-The service stores the object at ingest, and a later ingest does not change
-it. If the file is stored already (a file that `--skip` skips, or an
-identical file), the stored `client_metadata` stays, also when the object of
-the ingest differs.
+`--client-metadata` gives a JSON object, for example more checksums. The
+service stores the object with all new files of the run, in the field
+`client_metadata`. The JSON is at most 4096 bytes as UTF-8, without `NaN` or
+`Infinity`, and no key at any depth starts with `$`. A later ingest of a
+stored file keeps the stored `client_metadata`.
 
 The client continues an interrupted ingest at the next attempt: the client
 keeps the upload URL and sends the rest of the file. The service keeps the
@@ -173,13 +169,13 @@ tapest-client extract FILE_ID [FILE_ID ...] DEST [--force] [--no-wait]
 tapest-client extract --prefix PFX DEST [--force] [--no-wait]
 ```
 
-The last argument is the destination. It is a file when one identifier is
-given and the destination is not a directory that exists. In each other
-case it is a directory.
+The last argument is the destination: a file when one identifier is given
+and the destination is not a directory that exists, and a directory in all
+other cases.
 
 A file that is on tape only must be read back into the cache first. By
-default, extract waits for these files. It stops when no file arrives in
-`extract_timeout` seconds, and then exits with code 117. With `--no-wait`,
+default, extract waits for these files. When no file arrives in
+`extract_timeout` seconds, extract exits with code 117. With `--no-wait`,
 extract takes only the files that are in the cache now and exits with code 0.
 Run the command again later to get the other files.
 
@@ -217,24 +213,24 @@ tapest-client delete FILE_ID [FILE_ID ...]
 tapest-client query-metadata [FILE_ID] [options]
 ```
 
-| Flag           | Description                                      |
-|----------------|--------------------------------------------------|
-| `--prefix`     | File identifier prefix (repeatable)              |
-| `--regex`      | File identifier regex pattern (repeatable)       |
-| `--parent`     | List one directory level under PATH              |
-| `--identifier` | File identifier (repeatable)                     |
-| `--storage`    | Storage name                                     |
-| `--limit`      | Page size (a page holds at most 1000 files)      |
-| `--page-token` | Resume from a previous page's nextPageToken      |
-| `--pending`    | Pending files only                               |
-| `--errors`     | Files with errors only                           |
-| `--order`      | Order by `identifier` (default) or `ingested`    |
-| `--desc`       | Sort descending (use with `--order`)             |
-| `--format`     | `json` (default) or `table` (copies of every file) |
+| Flag           | Description                                       |
+|----------------|---------------------------------------------------|
+| `--prefix`     | File identifier prefix (repeatable)               |
+| `--regex`      | File identifier regex pattern (repeatable)        |
+| `--parent`     | List one directory level under PATH               |
+| `--identifier` | File identifier (repeatable)                      |
+| `--storage`    | Storage name                                      |
+| `--limit`      | Page size, at most 1000 files                     |
+| `--page-token` | Resume from a previous page's nextPageToken       |
+| `--pending`    | Pending files only                                |
+| `--errors`     | Files with errors only                            |
+| `--order`      | Order by `identifier` (default) or `ingested`     |
+| `--desc`       | Sort descending (use with `--order`)              |
+| `--format`     | `json` (default) or `table` (copies of the files) |
 
 `--regex` is a MongoDB `$regex` pattern, unanchored (use `^` and `$` to
-anchor). It matches only the files of your own account. Quote the pattern for
-the shell.
+anchor), and matches the files of the account of the token only. Quote the
+pattern for the shell.
 
 `--parent PATH` lists one directory level (like `ls`, not `ls -R`): the files
 of the directory in `metadata`, the subdirectories in `commonPrefixes`, ending in
@@ -257,7 +253,7 @@ tapest-client query-metadata --prefix /200182/ --limit 1000 --page-token <nextPa
 
 ### Update metadata
 
-The file is named by its internal `file_id`, which only tokens that are not
+The file is named by the internal `file_id`, which only tokens that are not
 storage client tokens may use.
 
 ```
@@ -274,8 +270,8 @@ JSON can be provided as:
 
 Logs go to stderr, data to stdout. A command that handles one file prints one
 JSON object. `ingest PATH...` and `extract FILE_ID... DEST` print one JSON
-record per line, as each file is done, so the output of a long run can be read
-and piped while it runs:
+record per line, as soon as a file is done, so the output of a long run can be
+read and piped during the run:
 
 ```
 tapest-client ingest --prefix acme some_dir | jq -r .identifier
@@ -283,15 +279,14 @@ tapest-client ingest --prefix acme some_dir | jq -r .identifier
 
 ### Batch option flags
 
-| Flag        | `ingest`                                  | `extract`                                                  |
-|-------------|-------------------------------------------|------------------------------------------------------------|
-| `--skip`    | Do not send a file that is stored already | not available (a local file that matches is always kept)   |
-| `--force`   | not available                             | Overwrite a local file that differs                        |
-| `--no-wait` | not available                             | Take only the files that are in the cache now              |
+| Flag        | `ingest`                                  | `extract`                                                |
+|-------------|-------------------------------------------|----------------------------------------------------------|
+| `--skip`    | Do not send a file that is stored already | not available (a local file that matches is always kept) |
+| `--force`   | not available                             | Overwrite a local file that differs                      |
+| `--no-wait` | not available                             | Take only the files that are in the cache now            |
 
-An identifier that has been used is not free again, not even after `delete`, so
-`ingest` cannot replace a stored file. A local file that differs from the stored
-one is an error. Use a new identifier for new content.
+`ingest` of an identifier in use is an error. `delete` frees the identifier at
+once, and `ingest` with the same identifier then sends the new content.
 
 ### Other commands
 
@@ -302,51 +297,107 @@ tapest-client write-config           # Create default configuration file
 
 ## Python library usage
 
-### With config file
+The commands of `tapest-client` call the functions of the `tapest_client`
+package. A command runs in a new Python interpreter, so a program that sends
+many files calls the functions in one Python process.
+
+### Config
 
 ```python
-from tapest_client import get_config, extract_file
+import tapest_client
 
-config = get_config()  # loads from /etc/tapest-client/client.conf
-metadata = extract_file(config, "/path/to/file", "/local/path")
+config = tapest_client.Config()
+config.read("/home/user/.config/tapest-client/prod.conf")
 ```
 
-### With explicit config
+- `tapest_client.get_config()` reads `/etc/tapest-client/client.conf`.
+- `tapest_client.Config(host="https://api.tapest.csc.fi", token="<token>")`
+  sets the values in the code.
+
+### Commands and functions
+
+| Command                                         | Function                                                                     | Return value                                |
+|-------------------------------------------------|------------------------------------------------------------------------------|---------------------------------------------|
+| `ingest`, one file                              | `ingest_file(config, identifier, path, checksum=None, client_metadata=None)` | metadata of the file                        |
+| `query-metadata IDENTIFIER`                     | `retrieve_file_metadata(config, identifier)`                                 | metadata of the file                        |
+| `query-metadata IDENTIFIER`, unknown identifier | `retrieve_file_metadata(config, identifier, missing_ok=True)`                | `None`                                      |
+| `query-metadata --prefix`, `--regex`            | `retrieve_metadata(config, query)`                                           | `{"metadata": [...], "nextPageToken": ...}` |
+| `extract`, one file                             | `extract_file(config, identifier, local_path)`                               | metadata of the file                        |
+| `delete`                                        | `delete_file(config, identifier)`                                            | `None`                                      |
+| `status`                                        | `retrieve_status(config)`                                                    | `{"tapest_api_version": ...}`               |
+
+### Errors
+
+The functions raise exceptions in place of the exit codes of the command line.
+
+| Command line                                                      | Library                                                              |
+|-------------------------------------------------------------------|----------------------------------------------------------------------|
+| exit code 0                                                       | the return value                                                     |
+| exit code 1                                                       | `TapestClientError`, with the status code and the message of the API |
+| exit code 1, connection failed                                    | `requests.ConnectionError`                                           |
+| exit code 117, the file is on tape only                           | `extract_file` waits, then `TapestClientError`                       |
+| `extract`: the local file exists                                  | `FileAlreadyExistsError`, also a `FileExistsError`                   |
+| `extract`: the checksum verification of the file failed in TapeSt | `VerifyFailedError`, also a `TapestClientError`                      |
+| exit code 130, Ctrl-C                                             | `KeyboardInterrupt`                                                  |
+
+- `extract_file` waits until the file is read from tape: `extract_timeout`
+  seconds (default 7200), or longer for a file that takes longer to read at
+  100 MB/s.
+- `extract_file` checks the size and the SHA-256 of the written file. On a
+  mismatch, `extract_file` deletes the file and raises `TapestClientError`.
+
+### Many files, with a checksum and client metadata per file
 
 ```python
-from tapest_client import Config, extract_file
+for identifier, path, sha256, sha1 in files:
+    tapest_client.ingest_file(
+        config,
+        identifier,
+        path,
+        checksum=f"sha256:{sha256}",
+        client_metadata={"sha1": sha1},
+    )
+```
 
-config = Config(
-    host="https://tapest.example.com",
-    token="<token>",
-)
+- `checksum` is `sha256:` and 64 lowercase hex digits. Without `checksum`,
+  the client computes the SHA-256 of the local file.
+- `client_metadata` is a JSON object of at most 4096 bytes. TapeSt keeps the
+  client metadata of the first `ingest_file` call of an identifier.
 
-metadata = extract_file(config, "/path/to/file", "/local/path")
+### Queries
+
+```python
+# Exact identifiers
+tapest_client.retrieve_metadata(config, {"identifiers": ["/a/x.ts", "/a/y.ts"]})
+
+# All identifiers that start with a prefix
+tapest_client.retrieve_metadata(config, {"prefixes": ["/a/"]})
+```
+
+`retrieve_metadata` returns at most 1000 files per call. The next pages:
+
+```python
+query = {"prefixes": ["/a/"]}
+while True:
+    result = tapest_client.retrieve_metadata(config, query)
+    for file_metadata in result["metadata"]:
+        print(file_metadata["identifier"])
+    if not result.get("nextPageToken"):
+        break
+    query["page_token"] = result["nextPageToken"]
 ```
 
 ### Files that already exist
 
-`ingest_file` raises `TapestClientError` with the message of the server when
-a different file has the identifier. Your application decides what happens
-next.
-
-```python
-from tapest_client import TapestClientError, ingest_file
-
-for identifier, path in files:
-    try:
-        ingest_file(config, identifier, path)
-    except TapestClientError as error:
-        logger.warning("File %s not sent: %s", identifier, error)
-```
-
-An identifier that has been used is not free again, not even after `delete_file`,
-so the file cannot be replaced. Send new content under a new identifier.
-
-To send nothing for a file that is already stored, read the metadata first with
-`retrieve_file_metadata(config, identifier, missing_ok=True)` and compare it to
-`generate_checksum(path)`. This is what `--skip` of the command-line client
-does.
+- `ingest_file` of an identifier in use raises `TapestClientError` with the
+  message of the server.
+- `ingest_file` of the same file again, with the same checksum and size,
+  returns the stored metadata. The stored client metadata stays.
+- `delete_file` frees the identifier at once; `ingest_file` with the same
+  identifier then sends the new content.
+- To skip a file that is already stored, compare
+  `retrieve_file_metadata(config, identifier, missing_ok=True)` with
+  `generate_checksum(path)`. `--skip` of the command line does the same.
 
 ## Testing
 
